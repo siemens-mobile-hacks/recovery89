@@ -6,14 +6,21 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { inject } from "vitest";
 import type { UsbIpClient } from "pmb887x-bsp-host/src/UsbIpClient.ts";
 import { Screen } from "./Screen.ts";
 import { createCard, type Card } from "./card.ts";
 
+declare module "vitest" {
+	interface ProvidedContext {
+		emuDir?: string;
+	}
+}
+
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const DUMPS = join(homedir(), "Documents/Siemens/backup/emu");
 export const STUB = join(ROOT, "build/emergency-stub.bin");
-const repo = resolve(ROOT, "../../..");
+const repo = inject("emuDir") ?? resolve(ROOT, "../pmb887x-emu");
 const keys = { Start: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2" };
 type Key = keyof typeof keys;
 type Mode = "Fullflash" | "SD & FFS" | "V-Klay";

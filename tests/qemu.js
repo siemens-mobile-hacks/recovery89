@@ -12,6 +12,7 @@ const cases = readdirSync(resolve(import.meta.dirname, "qemu"))
 program
 	.addArgument(new Argument("<model>", "emulated phone").choices(["EL71", "E71", "S68"]))
 	.addArgument(new Argument("[cases...]", "scenarios to run (default: all)").choices(cases))
+	.option("--emu-dir <dir>", "pmb887x-emu repository", resolve(import.meta.dirname, "../../pmb887x-emu"))
 	.option("--fullflash <file>", "source NOR dump")
 	.option("-t, --test <pattern>", "select test names within a scenario")
 	.parse();
@@ -23,5 +24,6 @@ await startVitest("test", names.map(name => "qemu/" + name + suffix), {
 	name: model,
 	run: true,
 	testNamePattern: program.opts().test,
+	provide: { emuDir: resolve(program.opts().emuDir) },
 	env: { RECOVERY_MODEL: model, RECOVERY_FULLFLASH: image ? resolve(image) : "" },
 });

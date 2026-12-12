@@ -1,3 +1,15 @@
+cmake_minimum_required(VERSION 3.15)
+
+set(CMAKE_TOOLCHAIN_FILE ../../bsp/lib/toolchain.cmake)
+
+project(recovery89-tests LANGUAGES C ASM)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+
+include(../../bsp/unit/test.cmake)
+
 set(emergency "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(fatfs "${PMB887X_LIB_PATH}/../third_party/fatfs/source")
 set(sieffs "${PMB887X_LIB_PATH}/../third_party/sieffs")
@@ -20,8 +32,8 @@ set(recovery_storage
 function(add_recovery_test name)
 	set(target recovery-${name})
 	add_peripheral_test(${target}
-		${emergency}/tests/guest/main.c
-		${emergency}/tests/guest/${name}.c
+		main.c
+		${name}.c
 		${ARGN}
 	)
 	target_compile_definitions(${target} PRIVATE TEST_NAME="${target}")
@@ -38,8 +50,8 @@ add_recovery_test(flash-disk ${emergency}/recovery/flash-disk.c ${recovery_flash
 add_recovery_test(vkp ${emergency}/recovery/vkp.c ${PMB887X_LIB_PATH}/common/md5/md5.c)
 
 foreach(target recovery-ffs-disk recovery-flash-disk)
-	target_sources(${target} PRIVATE ${emergency}/../flasher89/src/flash-ebu.c)
-	target_include_directories(${target} PRIVATE ${emergency}/../flasher89/src)
+	target_sources(${target} PRIVATE ${emergency}/bsp/loaders/flasher89/src/flash-ebu.c)
+	target_include_directories(${target} PRIVATE ${emergency}/bsp/loaders/flasher89/src)
 endforeach()
 foreach(target recovery-elf recovery-flashing recovery-ffs-disk recovery-flash-disk)
 	target_include_directories(${target} PRIVATE ${fatfs} ${sieffs}/include)

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.15)
 
-set(CMAKE_TOOLCHAIN_FILE ../../lib/toolchain.cmake)
+set(CMAKE_TOOLCHAIN_FILE bsp/lib/toolchain.cmake)
 
-project(emergency LANGUAGES C ASM)
+project(recovery89 LANGUAGES C ASM)
 
 set(EMERGENCY_BOARD siemens-el71)
 set(SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")

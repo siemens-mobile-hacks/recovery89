@@ -1,9 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
-
-const hostRequire = createRequire(new URL("../../../host/package.json", import.meta.url));
-const { vkpNormalize, vkpParse } = await import(pathToFileURL(hostRequire.resolve("@sie-js/vkp")).href);
+import { vkpNormalize, vkpParse } from "@sie-js/vkp";
 
 const raw = readFileSync(process.argv[2]);
 let text;

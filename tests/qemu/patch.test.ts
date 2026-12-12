@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ROOT, type Recovery } from "./Recovery.ts";
 import { image, scenario } from "./fixture.ts";
 
-const patches = join(ROOT, "../../../..");
+const patches = join(ROOT, "..");
 const start = 0x500000;
 
 scenario("vkp", () => ({}), async phone => {

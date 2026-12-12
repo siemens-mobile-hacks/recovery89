@@ -1,24 +1,44 @@
-# Emergency Recovery
+# Recovery89
 
-The regular `./build.sh` builds the Siemens EL71 recovery, boot stub and serial loader.
-Initialize `third_party/fatfs` and `third_party/sieffs` in the BSP checkout before building.
-All paths below are relative to `bsp/loaders/emergency`.
+Emergency Recovery for Siemens phones builds with CMake and the Arm GNU Toolchain (arm-none-eabi).
+From the repository root, initialize the BSP and its nested dependencies, then build the firmware.
+
+```sh
+git submodule update --init --recursive
+./build.sh
+```
+
+The EL71 build produces `build/recovery.elf`, `build/emergency-stub.bin` and `build/emergency-serial.bin`.
+Building the firmware requires neither Node.js nor the emulator.
+
+## Test setup
+
+Build [pmb887x-emu](https://github.com/siemens-mobile-hacks/pmb887x-emu) with `tools/build.sh` in its own checkout.
+The examples assume that checkout is next to `recovery89`. For another location, use the corresponding path to
+`tools/unit-all.py` and pass `--emu-dir /path/to/pmb887x-emu` to `tests/qemu.js` or `tools/vkp-compare.py`.
+
+Install the dependencies for the USB/IP scenarios and the VKP reference parser with Node.js 22.12+ and pnpm.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+```
 
 ## ARM tests with serial TAP
 
-Build the emulator with `tools/build.sh` from the emulator repository root.
-Run a selected target from that root with the BSP runner. It reads the board and media arguments from
-`bsp/unit/tests.toml` and uses the fullflash paths from `tools/unit.toml`.
+Use an emulator checkout whose runners support `--unit-root`. The runner reads board, timeout and media
+settings from `tests/guest/tests.toml` and fullflash paths from the emulator's `tools/unit.toml`.
+Run individual targets from the Recovery89 root.
 
 ```sh
-tools/unit-all.py --no-build recovery-elf
-tools/unit-all.py --no-build -d siemens-s75 recovery-ffs-disk
+../pmb887x-emu/tools/unit-all.py --unit-root tests/guest --no-build recovery-elf
+../pmb887x-emu/tools/unit-all.py --unit-root tests/guest --no-build -d siemens-s75 recovery-ffs-disk
 ```
 
 Each target links the Recovery sources, BSP drivers and `bsp/unit/test.c` for ARM.
 The runner loads the binary into emulated SDRAM and reads TAP 13 over serial.
 The guest reports failed prerequisites with the expression, source file and line.
-SD tests require dosfstools and format a disposable 32 MiB FAT16 image in the board's build directory.
+SD tests require dosfstools and format a disposable 32 MiB FAT16 image in `tests/guest/build/<board>/`.
 Tests that write media check the QEMU ID before accessing them. Keep the default read-only fullflash
 backing so NOR writes stay in the emulator. FFS tests require formatted FFS_0 and FFS_1 partitions
 and use plain TCG for repeated filesystem scans.
@@ -38,16 +58,12 @@ then invokes `tools/unit.py`. Only the guest executes the Recovery parser and co
 
 ## E71, EL71 and S68 in QEMU
 
-Initialize both submodules from the BSP directory with `git submodule update --init third_party/fatfs third_party/sieffs`.
-Install the BSP pnpm workspace once.
 The scenarios need Node.js 22.12+, Python 3, ImageMagick 7, dosfstools, sfdisk and mtools.
 For exFAT and backup verification, install `guestfish` from libguestfs with dosfstools and exfatprogs
 available in its appliance.
-Run these commands from `bsp/loaders/emergency`.
+Run these commands from the Recovery89 root after building the firmware.
 
 ```sh
-pnpm --dir ../.. install --frozen-lockfile
-./build.sh
 ./tests/qemu.js EL71 restore -t cancel-everything --fullflash /path/to/EL71.bin
 ./tests/qemu.js E71 storage fullflash --fullflash /path/to/E71.bin
 ./tests/qemu.js S68 vklay backup --fullflash /path/to/S68.bin
@@ -68,7 +84,6 @@ Set `RECOVERY_MODEL` and optionally `RECOVERY_FULLFLASH` to select the phone and
 cd tests
 pnpm exec vitest list
 RECOVERY_MODEL=E71 pnpm exec vitest run qemu/vklay.test.ts -t BSL
-pnpm typecheck
 ```
 
 Use a 64 MiB image with a supported bootcore and formatted Siemens FFS.

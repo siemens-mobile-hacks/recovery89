@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
-REPO = TOOLS.parents[3]
+GUEST = TOOLS.parent / "tests/guest"
 FLASH_SIZE = 64 << 20
 OFFSET = 1 << 20
 
@@ -39,11 +39,14 @@ def run_batch(image, count):
 	image.write(struct.pack("<4sI", b"VKP1", count))
 	image.truncate(FLASH_SIZE)
 	image.flush()
-	subprocess.run([REPO / "tools/unit.py", "-d", "siemens-el71", "-u", "recovery-vkp", "-f", image.name,
-		"--no-build", "-t", str(120 + count * 5)], cwd=REPO, check=True)
+	subprocess.run([
+		args.emu_dir / "tools/unit.py", "--unit-root", GUEST, "-d", "siemens-el71", "-u", "recovery-vkp",
+		"-f", image.name, "--no-build", "-t", str(120 + count * 5)
+	], check=True)
 
 
 parser = argparse.ArgumentParser(description="Run the ARM VKP parser against @sie-js/vkp fixtures in QEMU")
+parser.add_argument("--emu-dir", type=Path, default=TOOLS.parents[1] / "pmb887x-emu")
 parser.add_argument("--work-dir", type=Path)
 parser.add_argument("--limit", type=int, default=0)
 parser.add_argument("corpus", type=Path)

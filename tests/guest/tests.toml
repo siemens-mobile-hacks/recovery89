@@ -1,0 +1,20 @@
+[recovery-elf]
+devices = ["siemens-el71"]
+emulator_args = ["--sdcard", "{build_dir}/recovery-elf.img"]
+
+[recovery-flash-disk]
+devices = ["siemens-s75"]
+
+[recovery-sd]
+devices = ["siemens-el71"]
+emulator_args = ["--sdcard", "{build_dir}/recovery-sd.img"]
+
+[recovery-flashing]
+devices = ["siemens-el71"]
+emulator_args = ["--sdcard", "{build_dir}/recovery-flashing.img"]
+timeout = 180
+
+[recovery-ffs-disk]
+devices = ["siemens-el71", "siemens-s75"]
+emulator_args = ["--qemu-accel", "tcg"]
+timeout = 240

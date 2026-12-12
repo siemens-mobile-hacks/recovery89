@@ -26,9 +26,8 @@ export async function verifyBackups(phone: Recovery, names: string[], format: Ca
 	const flash = readFileSync(phone.flash);
 	const expected = regions(flash);
 	expected.set("FULLFLASH", flash);
-	const imei = phone.model == "EL71" ? "358941005120442" : "490154203237518";
 	for (const name of names) {
-		const pattern = new RegExp("^" + phone.model + "_" + name + "_" + imei + "_[0-9]{8}_[0-9]{6}\\.bin$");
+		const pattern = new RegExp("^" + phone.model + "_" + name + "_" + phone.imei + "_[0-9]{8}_[0-9]{6}\\.bin$");
 		const matches = files.filter(file => pattern.test(file));
 		assert.equal(matches.length, 1, files.join(", "));
 		assert(backups.get(matches[0]!)!.equals(expected.get(name)!), name);

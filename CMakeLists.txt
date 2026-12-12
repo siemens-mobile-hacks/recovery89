@@ -115,3 +115,26 @@ add_dependencies(emergency-serial recovery)
 set_source_files_properties(stub/serial-recovery.S PROPERTIES
 	COMPILE_DEFINITIONS "RECOVERY_ELF=\"${CMAKE_CURRENT_BINARY_DIR}/recovery.elf\""
 	OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/recovery.elf")
+
+find_program(ELF2VKP elf2vkp REQUIRED)
+add_library(bootcore-reference OBJECT patch/reference.S)
+add_executable(emergency_menu patch/patch.S)
+set_property(TARGET emergency_menu PROPERTY SUFFIX ".elf")
+add_dependencies(emergency_menu emergency-stub)
+set_source_files_properties(patch/patch.S PROPERTIES
+	COMPILE_DEFINITIONS "EMERGENCY_STUB=\"${CMAKE_CURRENT_BINARY_DIR}/emergency-stub.bin\""
+	OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/emergency-stub.elf")
+target_link_options(emergency_menu PRIVATE -nostdlib "-T${CMAKE_CURRENT_SOURCE_DIR}/patch/patch.ld")
+set_property(TARGET emergency_menu APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patch/patch.ld")
+
+add_custom_command(
+	OUTPUT emergency_menu.vkp
+	BYPRODUCTS bootcore-reference.bin
+	COMMAND ${ARM_OBJCOPY} -O binary $<TARGET_OBJECTS:bootcore-reference> bootcore-reference.bin
+	COMMAND ${ELF2VKP} --section-names --chunk-size 64
+		--header-from-file "${CMAKE_CURRENT_SOURCE_DIR}/patch/header.txt"
+		-f bootcore-reference.bin -i $<TARGET_FILE:emergency_menu> -o emergency_menu.vkp
+	DEPENDS emergency_menu bootcore-reference $<TARGET_OBJECTS:bootcore-reference> patch/header.txt
+	VERBATIM
+)
+add_custom_target(vkp ALL DEPENDS emergency_menu.vkp)

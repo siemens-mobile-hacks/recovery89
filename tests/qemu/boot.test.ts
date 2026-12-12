@@ -3,10 +3,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Recovery } from "./Recovery.ts";
 import { model, scenario } from "./fixture.ts";
 
-const boards: Record<string, [string, string, number, string, string]> = {
-	EL71: ["28", "JBT6K71", 2, "358941005120442", "10088896"],
-	E71: ["2D", "JBT6K71", 4, "490154203237518", ""],
-	S68: ["24", "EPSON L2F50333T", 2, "490154203237518", "12345678"],
+const boards: Record<string, [string, string, number, string]> = {
+	EL71: ["28", "JBT6K71", 2, "10088896"],
+	E71: ["2D", "JBT6K71", 4, ""],
+	S68: ["24", "EPSON L2F50333T", 2, "12345678"],
 };
 
 scenario("normal-boot", () => ({ online: true, card: false }), async phone => {
@@ -63,10 +63,10 @@ async function info(phone: Recovery, override: boolean) {
 	await phone.select("Phone info");
 	let screen = await phone.waitTitle("Phone info", 60);
 	await phone.shot("info");
-	const [hwid, panel, family, imei, skey] = boards[model]!;
+	const [hwid, panel, family, skey] = boards[model]!;
 	const missing = new Map(Object.entries({
 		Board: model + " (HWID " + hwid + ")", LCD: panel, PMIC: "family " + family, Flash: "CS0, 0020:8819,",
-		Model: model, IMEI: override ? "490154203237518" : imei, SKEY: override ? "" : skey,
+		Model: model, IMEI: override ? "490154203237518" : phone.imei, SKEY: override ? "" : skey,
 		HASH: "", BKEY: "", Boot: "bootcore 3.0,", ESN: esn(phone.log()),
 	}));
 	for (let i = 0; i < 8 && missing.size; i++) {

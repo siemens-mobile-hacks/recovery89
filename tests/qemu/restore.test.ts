@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { DUMPS, type Recovery } from "./Recovery.ts";
-import { image, model, scenario } from "./fixture.ts";
+import type { Recovery } from "./Recovery.ts";
+import { DUMPS, image, model, scenario } from "./fixture.ts";
 import { BLOCK } from "./regions.ts";
 import type { Card } from "./card.ts";
 import { verifyBackups } from "./backup.ts";
@@ -29,10 +28,10 @@ for (const format of formats) {
 scenario("sdhc", () => ({ card: { ...fat32, sizeMiB: 4096, files: { "el71.bin": image } } }), async phone => {
 	await browser(phone);
 	await phone.select("el71.bin");
-	await phone.waitScreen("el71.bin", "358941005120442", 60);
+	await phone.waitScreen("el71.bin", phone.imei, 60);
 });
 
-scenario("e71-warning", () => ({ card: { ...fat32, files: { [file]: join(DUMPS, "EL71.bin") } } }), async phone => {
+scenario("e71-warning", () => ({ card: { ...fat32, files: { [file]: DUMPS.EL71 } } }), async phone => {
 	await browser(phone);
 	await phone.select(file);
 	const screen = await phone.waitTitle(file, 60);

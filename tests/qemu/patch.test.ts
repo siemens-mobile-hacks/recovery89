@@ -1,35 +1,31 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, type Recovery } from "./Recovery.ts";
+import { ROOT, STUB, type Recovery } from "./Recovery.ts";
 import { image, scenario } from "./fixture.ts";
 
-const patches = join(ROOT, "..");
+const bootScreen = join(ROOT, "../patches/patches/EL71v45/10773-BS_SM_Black_EL71sw45_fixed2.vkp");
 const start = 0x500000;
 
 scenario("vkp", () => ({}), async phone => {
-	const vkp = readFileSync(join(patches, "patches-src/emergency_menu/build/emergency_menu.vkp"), "utf8");
 	const expected = readFileSync(image);
-	for (const line of vkp.split(/\r?\n/)) {
-		const record = line.split(";")[0]!.trim();
-		if (!record || record.startsWith("#"))
-			continue;
-		const [address, ...bytes] = record.split(/:\s*|\s+/);
-		const offset = Number.parseInt(address!, 16);
-		const data = Buffer.from(bytes.pop()!, "hex");
-		const old = bytes.length ? Buffer.from(bytes[0]!, "hex") : Buffer.alloc(data.length, 255);
-		assert(expected.subarray(offset, offset + old.length).equals(old), address!);
-		data.copy(expected, offset);
-	}
-	assert(readFileSync(phone.flash).equals(expected), "VKP differs from installed bootcore");
+	expected.writeUInt32LE(0xeb0063f7, 0x101c); // bl 0xA001A000
+	expected.set(readFileSync(STUB), 0x1a000);
+	assert(readFileSync(phone.flash).equals(expected), "The VKP must change only the hook and the loader");
 	assert((await phone.memory(0xa000101c, 4)).equals(expected.subarray(0x101c, 0x1020)));
 }, true);
 
-scenario("vkp-conflict", () => ({
-	card: { files: { "10773.vkp": join(patches, "patches/patches/EL71v45/10773-BS_SM_Black_EL71sw45_fixed2.vkp") } },
-}), async phone => {
-	const screen = await openPatch(phone, "10773.vkp");
-	assert(screen.contains("4743") && screen.contains("cannot be applied") && screen.contains("A05C233A, line 23."));
+scenario("vkp-conflict", () => {
+	const original = readFileSync(bootScreen, "latin1");
+	const conflict = original.replace("05C233A: 00 01", "05C233A: 02 01");
+	return { card: { files: { "10773.vkp": bootScreen, "conflict.vkp": Buffer.from(conflict, "latin1") } } };
+}, async phone => {
+	const original = await openPatch(phone, "10773.vkp");
+	assert(original.contains("4743") && original.contains("can be applied") && original.softkey("Apply"));
+	await phone.press("Back");
+
+	const screen = await openPatch(phone, "conflict.vkp");
+	assert(screen.contains("cannot be applied") && screen.contains("A05C233A, line 23."));
 	assert(!screen.softkey("Apply") && !screen.softkey("Revert"));
 });
 

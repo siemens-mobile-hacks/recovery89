@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { vkpParse } from "@sie-js/vkp";
 import { inject } from "vitest";
 import type { UsbIpClient } from "pmb887x-bsp-host/src/UsbIpClient.ts";
 import { Screen } from "./Screen.ts";
@@ -18,7 +19,6 @@ declare module "vitest" {
 }
 
 export const ROOT = resolve(import.meta.dirname, "../..");
-export const DUMPS = join(homedir(), "Documents/Siemens/backup/emu");
 export const STUB = join(ROOT, "build/emergency-stub.bin");
 const repo = inject("emuDir") ?? resolve(ROOT, "../pmb887x-emu");
 const keys = { Start: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2" };
@@ -31,6 +31,28 @@ export type Boot = {
 	args?: string[];
 	usb?: boolean;
 };
+
+function prepareFlash(image: string, output: string, boot: Boot) {
+	const flash = readFileSync(image);
+	assert.equal(flash.toString("latin1", 0x3c, 0x40), "CJKT", "Missing bootcore header");
+	assert.equal(flash.toString("hex", 0x1200, 0x1204), "00034c53", "Expected a BC85 bootcore");
+
+	const imei = flash.toString("latin1", 0x3e410, 0x3e410 + 15);
+	assert.match(imei, /^\d{15}$/, "Expected a 15-digit IMEI in the BC85 bootcore");
+
+	const patch = vkpParse(readFileSync(join(ROOT, "build/emergency_menu.vkp"), "utf8"));
+	assert(patch.valid && patch.writes.length, patch.errors.join("\n") || "Empty recovery patch");
+	for (const write of patch.writes) {
+		const current = flash.subarray(write.addr, write.addr + write.size);
+		assert(write.old && (current.equals(write.old) || current.equals(write.new)),
+			"Recovery patch conflict at 0x" + write.addr.toString(16));
+		current.set(write.new);
+	}
+	if (boot.noFirmware)
+		flash.fill(0xff, 0x8003c, 0x80040);
+	writeFileSync(output, flash);
+	return imei;
+}
 
 async function usbAddress() {
 	const server = createServer().listen(0, "127.0.0.1");
@@ -47,13 +69,13 @@ export class Recovery {
 	readonly flash: string;
 	readonly card = join(this.work, "card.img");
 	readonly model: string;
+	imei = "";
 	readonly #shots: string;
 	readonly #log = join(this.work, "qemu.log");
 	#process: ChildProcess | undefined;
 	#monitor?: Socket;
 	#output?: AsyncIterator<Buffer>;
 	#address = "";
-	#serial: string | null = null;
 	#index = 0;
 
 	private constructor(model: string, scenario: string) {
@@ -86,15 +108,7 @@ export class Recovery {
 	}
 
 	async #start(image: string, boot: Boot) {
-		execFileSync("python3", [join(ROOT, "tools/patch-bootcore.py"), image, STUB, this.flash]);
-		if (boot.noFirmware) {
-			const fd = openSync(this.flash, "r+");
-			try {
-				writeSync(fd, Buffer.alloc(4, 255), 0, 4, 0x8003c);
-			} finally {
-				closeSync(fd);
-			}
-		}
+		this.imei = prepareFlash(image, this.flash, boot);
 		const socket = join(this.work, "monitor.sock");
 		const args = ["--device", "siemens-" + this.model.toLowerCase(), "--fullflash", this.flash, "--headless",
 			"--startup", boot.online ? "ONLINE" : "EMERGENCY", "--qemu-monitor", "unix:" + socket + ",server,nowait"];
@@ -105,8 +119,6 @@ export class Recovery {
 		if (boot.usb) {
 			this.#address = await usbAddress();
 			args.push("--accessory", "usb-cable", "--usb-ip", this.#address, "--gsm-off");
-			if (image == join(DUMPS, this.model + ".bin"))
-				this.#serial = this.model == "EL71" ? "358941005120442" : "490154203237518";
 		}
 		args.push("--rw", ...(boot.args ?? []));
 		const log = openSync(this.#log, "w");
@@ -301,9 +313,7 @@ export class Recovery {
 			const [manufacturer, product, serial] = values;
 			assert.equal(manufacturer, "BenQ-Siemens");
 			assert.equal(product, `${this.model} ${mode}`);
-			assert(serial && /^\d{15}$/.test(serial));
-			this.#serial ??= serial;
-			assert(serial == this.#serial, "Unexpected USB serial");
+			assert(serial == this.imei, "Unexpected USB serial");
 			await this.waitTitle(mode == "V-Klay" ? "Start V-Klay via USB" : "Mount " + mode + " via USB");
 			await this.softkeys("Back");
 			if (mode != "V-Klay")

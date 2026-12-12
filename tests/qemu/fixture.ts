@@ -1,11 +1,17 @@
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { test as base } from "vitest";
-import { DUMPS, Recovery, type Boot } from "./Recovery.ts";
+import { ROOT, Recovery, type Boot } from "./Recovery.ts";
+
+export const DUMPS = {
+	EL71: join(ROOT, "../clean-fullflashes/EL71v45.bin"),
+	E71: join(ROOT, "../clean-fullflashes/E71v45.bin"),
+	S68: join(ROOT, "../clean-fullflashes/S68v52.bin"),
+};
 
 export const model = process.env.RECOVERY_MODEL ?? "EL71";
-export const image = process.env.RECOVERY_FULLFLASH || DUMPS + "/" + model + ".bin";
-if (!["EL71", "E71", "S68"].includes(model))
+if (model != "EL71" && model != "E71" && model != "S68")
 	throw new Error(`Unsupported recovery model: ${model}`);
+export const image = process.env.RECOVERY_FULLFLASH || DUMPS[model];
 
 export const test = base.extend<{ phone: Recovery }>({
 	phone: async ({ task }, use) => {

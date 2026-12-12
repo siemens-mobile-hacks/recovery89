@@ -1,0 +1,2 @@
+; Emergency recovery loader for the BenQ-Siemens SG2 bootcore (EL71, E71, S68)
+; Hold * + # and switch the phone on: runs boot/recovery.elf from the SD card

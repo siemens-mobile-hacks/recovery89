@@ -38,8 +38,8 @@ static uint8_t pasic_read(uint8_t reg) {
 }
 
 static const uint8_t PASIC_SAVED_REGISTERS[] = {
-	D1094XX_SUPPLY_ENABLE_1, D1094XX_SUPPLY_ENABLE_2, D1094XX_SUPPLY_CONTROL_1, D1094XX_RF_ENABLE,
-	D1094XX_RF_VOLTAGE, D1094XX_LIGHT_ENABLE, D1094XX_LIGHT_CONTROL, D1094XX_LIGHT_PWM1,
+	D1094XX_SUPPLY_ENABLE_1, D1094XX_SUPPLY_ENABLE_2, D1094XX_SUPPLY_VOLTAGE_1, D1094XX_SUPPLY_ENABLE_3,
+	D1094XX_SUPPLY_VOLTAGE_3, D1094XX_LIGHT_ENABLE, D1094XX_LIGHT_CONTROL, D1094XX_LIGHT_PWM1,
 };
 static uint8_t pasic_saved_values[sizeof(PASIC_SAVED_REGISTERS)];
 
@@ -51,8 +51,8 @@ static void pasic_init_registers(const pasic_t *pasic) {
 			supply_1 &= ~PASIC_SUPPLY_1_HWID_2D_OFF;
 		pasic_write(D1094XX_SUPPLY_ENABLE_2, 0x01);
 		pasic_write(D1094XX_SUPPLY_ENABLE_1, supply_1);
-		pasic_write(D1094XX_RF_ENABLE, 0x00);
-		pasic_write(D1094XX_SUPPLY_CONTROL_1, 0xB7);
+		pasic_write(D1094XX_SUPPLY_ENABLE_3, 0x00);
+		pasic_write(D1094XX_SUPPLY_VOLTAGE_1, 0xB7);
 		pasic_write(D1094XX_LIGHT_CONTROL, 0x01);
 		return;
 	}
@@ -61,7 +61,7 @@ static void pasic_init_registers(const pasic_t *pasic) {
 	if (is_model_6 && pasic->hwid == BOARD_HWID_E71)
 		supply_1 &= ~PASIC_SUPPLY_1_HWID_2D_OFF;
 	pasic_write(D1094XX_SUPPLY_ENABLE_1, supply_1);
-	pasic_write(D1094XX_RF_VOLTAGE, 0x12);
+	pasic_write(D1094XX_SUPPLY_VOLTAGE_3, 0x12);
 	pasic_write(D1094XX_LIGHT_ENABLE, 0x07);
 	pasic_write(D1094XX_LIGHT_CONTROL, is_model_6 ? 0xBA : 0x3A);
 	if (pasic->family == PASIC_FAMILY_DIALOG_6) {

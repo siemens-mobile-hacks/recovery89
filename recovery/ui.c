@@ -375,13 +375,13 @@ static bool ui_poll_key(uint32_t timeout_ms, enum keypad_key *key) {
 		if (pressed != 0) {
 			*key = __builtin_ctz(pressed);
 			repeat_key = *key;
-			repeat_deadline = stopwatch_get() + UI_REPEAT_DELAY_MS * stopwatch_ticks_per_ms();
+			repeat_deadline = stopwatch_get() + UI_REPEAT_DELAY_MS * NS_PER_MS;
 			return true;
 		}
 
 		bool is_repeating = ui_is_repeatable(repeat_key) && (keys & keypad_mask(repeat_key)) != 0;
 		if (is_repeating && stopwatch_get() >= repeat_deadline) {
-			repeat_deadline = stopwatch_get() + UI_REPEAT_PERIOD_MS * stopwatch_ticks_per_ms();
+			repeat_deadline = stopwatch_get() + UI_REPEAT_PERIOD_MS * NS_PER_MS;
 			*key = repeat_key;
 			return true;
 		}

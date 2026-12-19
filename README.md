@@ -2,7 +2,7 @@
 
 ![Recovery89 main menu on a BenQ-Siemens EL71](docs/screenshots/menu.png)
 
-Recovery89 lets you restore a BenQ-Siemens EL71, E71 or S68 from a memory card,
+Recovery89 lets you restore a BenQ-Siemens EL71 or E71 from a memory card,
 even when the firmware won’t start.
 
 [Installation](#installation)

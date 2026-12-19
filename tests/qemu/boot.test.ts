@@ -6,7 +6,6 @@ import { model, scenario } from "./fixture.ts";
 const boards: Record<string, [string, string, number, string]> = {
 	EL71: ["28", "JBT6K71", 2, "10088896"],
 	E71: ["2D", "JBT6K71", 4, ""],
-	S68: ["24", "EPSON L2F50333T", 2, "12345678"],
 };
 
 scenario("normal-boot", () => ({ online: true, card: false }), async phone => {
@@ -55,8 +54,6 @@ async function info(phone: Recovery, override: boolean) {
 	const menu = await phone.screen();
 	assert(menu.status(model) && menu.status(new Date().toISOString().slice(0, 10)), "Status bar");
 	await phone.softkeys("Select", "OK", "Back");
-	if (model == "S68")
-		assert.deepEqual([menu.width, menu.height], [132, 176]);
 	for (const item of ["Reboot system now", "Restore from SD card", "Backup to SD card", "Phone info", "Power off",
 		"Mount Fullflash via USB", "Mount SD & FFS via USB", "Start V-Klay via USB"])
 		assert(menu.contains(item), item);

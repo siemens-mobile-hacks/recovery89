@@ -10,7 +10,7 @@ const cases = readdirSync(resolve(import.meta.dirname, "qemu"))
 	.map(file => file.slice(0, -suffix.length));
 
 program
-	.addArgument(new Argument("<model>", "emulated phone").choices(["EL71", "E71", "S68"]))
+	.addArgument(new Argument("<model>", "emulated phone").choices(["EL71", "E71"]))
 	.addArgument(new Argument("[cases...]", "scenarios to run (default: all)").choices(cases))
 	.option("--emu-dir <dir>", "pmb887x-emu repository", resolve(import.meta.dirname, "../../pmb887x-emu"))
 	.option("--fullflash <file>", "source NOR dump")

@@ -19,12 +19,13 @@ scenario("info-otp", () => ({ args: ["--siemens-imei", "490154203237518"] }), ph
 scenario("no-card", () => ({ card: false }), firmware);
 scenario("no-recovery", () => ({ card: { recovery: "missing" } }), firmware);
 scenario("broken-recovery", () => ({ card: { recovery: "broken" } }), firmware);
-scenario("no-firmware-no-card", () => ({ online: true, noFirmware: true, card: false }), async phone => {
-	await delay(10000);
-	const registers = await phone.command("info registers");
-	const pc = Number.parseInt(/R15=([0-9a-f]{8})/i.exec(registers)![1]!, 16);
-	assert(pc >= 0x80000 && pc < 0x98000, registers);
-});
+// Without firmware the bootcore idles in RAM and stops serving the PMIC watchdog, which powers the phone off.
+scenario("no-firmware-no-card", () => ({ online: true, noFirmware: true, card: false, args: ["--trace-log", "PMIC"] }),
+	async phone => {
+		const pc = await phone.waitPowerOff(30000);
+		assert(pc !== undefined && pc >= 0x80000 && pc < 0x98000, "Last PC " + pc?.toString(16));
+		assert.match(phone.log(), /\[PMIC\]: power-off reason=02\n/);
+	});
 scenario("reboot", () => ({}), async phone => {
 	await phone.select("Reboot system now");
 	await firmware(phone);

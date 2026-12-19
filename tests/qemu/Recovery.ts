@@ -118,7 +118,7 @@ export class Recovery {
 		}
 		if (boot.usb) {
 			this.#address = await usbAddress();
-			args.push("--accessory", "usb-cable", "--usb-ip", this.#address, "--gsm-off");
+			args.push("--accessory", "usb-cable", "--usb-ip", this.#address, "--no-usb-auto-attach", "--gsm-off");
 		}
 		args.push("--rw", ...(boot.args ?? []));
 		const log = openSync(this.#log, "w");
@@ -181,6 +181,29 @@ export class Recovery {
 		const bytes = response.slice(response.indexOf("\n") + 1).match(/0x[0-9a-f]{2}/gi) ?? [];
 		assert.equal(bytes.length, size, response);
 		return Buffer.from(bytes.map(Number));
+	}
+
+	// Samples the PC until the guest powers the phone off; returns the last PC seen while it ran.
+	async waitPowerOff(timeoutMs: number) {
+		const child = this.#process!;
+		const exit = child.exitCode == null && !child.signalCode ? once(child, "exit") : undefined;
+		const deadline = Date.now() + timeoutMs;
+		let pc: number | undefined;
+		while (child.exitCode == null && !child.signalCode) {
+			assert(Date.now() < deadline, "The phone did not power off");
+			try {
+				const registers = await this.command("info registers");
+				pc = Number.parseInt(/R15=([0-9a-f]{8})/i.exec(registers)![1]!, 16);
+			} catch {
+				break;
+			}
+			await delay(100);
+		}
+		await exit;
+		this.#process = undefined;
+		this.#monitor?.destroy();
+		assert.equal(child.exitCode, 0, "QEMU failed\n" + this.log());
+		return pc;
 	}
 
 	async saveFailure() {

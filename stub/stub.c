@@ -4,6 +4,7 @@
 #include "boot.h"
 #include "loader.h"
 #include "sd.h"
+#include "watchdog.h"
 
 #define STUB_RECOVERY_BASE		0xA8100000
 #define STUB_RECOVERY_LIMIT		0xA8800000
@@ -59,8 +60,11 @@ void __attribute__((noreturn)) stub_run_loader(uint32_t bootcore_sp) {
 	uint32_t entry;
 	bool is_loaded = loader_load_recovery(STUB_RECOVERY_BASE, STUB_RECOVERY_LIMIT, &entry);
 	sd_power_off();
-	if (!is_loaded)
+	if (!is_loaded) {
+		// The firmware soon hands PM_WADOG to the DSP: settle the PMIC watchdog low so that is not an early edge.
+		watchdog_stop_pmic();
 		stub_return_to_bootcore(bootcore_sp);
+	}
 
 	boot_clean_caches_for_execution();
 	((void (*)(void)) entry)();

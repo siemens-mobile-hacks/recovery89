@@ -88,6 +88,7 @@ add_executable(emergency-stub
 	src/boot.c
 	src/sd-pio.c
 	src/sd.c
+	src/watchdog.c
 	stub/elf.c
 	stub/entry.S
 	stub/fat.c

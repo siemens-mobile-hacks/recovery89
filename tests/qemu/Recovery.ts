@@ -11,6 +11,7 @@ import { inject } from "vitest";
 import type { UsbIpClient } from "pmb887x-bsp-host/src/UsbIpClient.ts";
 import { Screen } from "./Screen.ts";
 import { createCard, type Card } from "./card.ts";
+import { writeFfsFiles, type FfsFiles } from "./ffs.ts";
 
 declare module "vitest" {
 	interface ProvidedContext {
@@ -20,12 +21,18 @@ declare module "vitest" {
 
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const STUB = join(ROOT, "build/emergency-stub.bin");
+export const RECOVERY = join(ROOT, "build/recovery.elf");
+export const FFS_RECOVERY = "/System/boot/recovery.elf";
 const repo = inject("emuDir") ?? resolve(ROOT, "../pmb887x-emu");
-const keys = { Start: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2" };
+const keys = { Start: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2",
+	"0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9" };
+const hexKeys = ["0", "1", "2ABC", "3DEF", "4", "5", "6", "7", "8", "9"];
 type Key = keyof typeof keys;
 type Mode = "Fullflash" | "SD & FFS" | "V-Klay";
+type Drive = "Memory card" | "Phone memory";
 export type Boot = {
 	card?: Card | false;
+	ffs?: FfsFiles;
 	online?: boolean;
 	noFirmware?: boolean;
 	args?: string[];
@@ -108,12 +115,17 @@ export class Recovery {
 	}
 
 	async #start(image: string, boot: Boot) {
+		const hasCardSlot = this.model != "S68";
+		const card = hasCardSlot ? boot.card : false;
+		const ffs = hasCardSlot ? boot.ffs ?? {} : { [FFS_RECOVERY]: readFileSync(RECOVERY), ...boot.ffs };
 		this.imei = prepareFlash(image, this.flash, boot);
+		if (Object.keys(ffs).length)
+			writeFfsFiles(this.flash, this.work, ffs);
 		const socket = join(this.work, "monitor.sock");
 		const args = ["--device", "siemens-" + this.model.toLowerCase(), "--fullflash", this.flash, "--headless",
 			"--startup", boot.online ? "ONLINE" : "EMERGENCY", "--qemu-monitor", "unix:" + socket + ",server,nowait"];
-		if (boot.card !== false) {
-			createCard(this.card, boot.card ?? {});
+		if (card !== false) {
+			createCard(this.card, card ?? {});
 			args.push("--sdcard", this.card);
 		}
 		if (boot.usb) {
@@ -148,10 +160,14 @@ export class Recovery {
 		this.#monitor.setTimeout(30000, () => this.#monitor?.destroy(new Error("QEMU monitor timeout")));
 		this.#output = this.#monitor[Symbol.asyncIterator]();
 		await this.#prompt();
-		if (boot.card !== false && !boot.online && !boot.card?.recovery) {
-			await this.waitTitle("Emergency Recovery", 40);
-			await delay(Math.max(0, started + 7000 - Date.now()));
-			await this.shot("menu");
+		const hasRecovery = (card !== false && !card?.recovery) || FFS_RECOVERY in ffs;
+		if (hasRecovery && !boot.online) {
+			const menu = await this.wait("menu",
+				screen => screen.title("Emergency Recovery") || screen.title("Boot menu", true), 40);
+			if (menu.title("Emergency Recovery")) {
+				await delay(Math.max(0, started + 7000 - Date.now()));
+				await this.shot("menu");
+			}
 		}
 	}
 
@@ -283,6 +299,20 @@ export class Recovery {
 		await delay(200 + pause);
 	}
 
+	async typeHex(text: string) {
+		let previous = -1;
+		for (const character of text) {
+			const digit = hexKeys.findIndex(characters => characters.includes(character));
+			assert(digit >= 0, character);
+			if (digit == previous)
+				await delay(1200);
+			const taps = hexKeys[digit]!.indexOf(character) + 1;
+			for (let tap = 0; tap < taps; tap++)
+				await this.press(String(digit) as Key, 100);
+			previous = digit;
+		}
+	}
+
 	async #highlight(item: string, prefix = false) {
 		for (let i = 0; i < 40; i++) {
 			for (let retry = 0; retry < 3; retry++) {
@@ -298,6 +328,12 @@ export class Recovery {
 	async select(item: string, prefix = false) {
 		await this.#highlight(item, prefix);
 		await this.press("Start");
+	}
+
+	async open(item: string, drive: Drive = "Memory card") {
+		await this.select(item);
+		await this.waitScreen(item, drive);
+		await this.select(drive);
 	}
 
 	async toggle(item: string) {

@@ -108,8 +108,8 @@ export class Screen {
 		return false;
 	}
 
-	title(text: string) {
-		return this.#find(this.#layout.line, text, true, true);
+	title(text: string, prefix = false) {
+		return this.#find(this.#layout.line, text, true, !prefix);
 	}
 
 	status(text: string) {

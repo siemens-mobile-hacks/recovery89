@@ -20,12 +20,12 @@ set(recovery_flash
 	${PMB887X_LIB_PATH}/common/md5/md5.c
 )
 set(recovery_storage
-	${emergency}/recovery/storage.c ${emergency}/recovery/diskio.c ${emergency}/recovery/ffs-disk.c
+	${emergency}/recovery/storage.c ${emergency}/recovery/diskio.c ${emergency}/recovery/ffs-disk.c ${emergency}/recovery/ffs-volume.c
 	${emergency}/recovery/rtc.c ${emergency}/recovery/ui.c ${emergency}/recovery/sprite.c
 	${emergency}/recovery/lcd.c ${emergency}/recovery/dif.c
 	${emergency}/src/sd.c ${emergency}/src/sd-pio.c
 	${sieffs}/src/name_tables.c ${sieffs}/src/sieffs_api.c ${sieffs}/src/sieffs_name.c
-	${sieffs}/src/sieffs_object.c ${sieffs}/src/sieffs_store.c
+	${sieffs}/src/sieffs_object.c ${sieffs}/src/sieffs_sgold.c ${sieffs}/src/sieffs_store.c
 	${fatfs}/ff.c ${fatfs}/ffunicode.c
 )
 
@@ -42,12 +42,15 @@ function(add_recovery_test name)
 endfunction()
 
 add_recovery_test(sd ${emergency}/src/sd.c ${emergency}/src/sd-pio.c)
-add_recovery_test(elf ${emergency}/stub/elf.c ${emergency}/stub/fat.c ${recovery_flash} ${recovery_storage})
-target_include_directories(recovery-elf PRIVATE ${emergency}/stub)
+add_recovery_test(elf ${emergency}/src/elf.c ${emergency}/src/fat.c ${recovery_flash} ${recovery_storage})
 add_recovery_test(flashing ${emergency}/recovery/patching.c ${emergency}/recovery/vkp.c ${recovery_flash} ${recovery_storage})
 add_recovery_test(ffs-disk ${recovery_flash} ${recovery_storage})
 add_recovery_test(flash-disk ${emergency}/recovery/flash-disk.c ${recovery_flash})
 add_recovery_test(vkp ${emergency}/recovery/vkp.c ${PMB887X_LIB_PATH}/common/md5/md5.c)
+add_recovery_test(multiboot ${emergency}/recovery/multiboot.c)
+add_recovery_test(bsp-image ${emergency}/src/bsp-image.c)
+target_include_directories(recovery-multiboot PRIVATE ${fatfs} ${sieffs}/include)
+target_compile_options(recovery-multiboot PRIVATE -include ${emergency}/recovery/ffconf.h)
 
 foreach(target recovery-ffs-disk recovery-flash-disk)
 	target_sources(${target} PRIVATE ${emergency}/bsp/loaders/flasher89/src/flash-ebu.c)

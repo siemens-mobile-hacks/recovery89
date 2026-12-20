@@ -80,19 +80,24 @@ static flashing_result_t flashing_write_range(
 		if (!flash_get_block(FLASH_SPACE_MAIN, address, &block))
 			return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = failure };
 
-		for (uint32_t part = 0; part < block.size; part += FLASHING_PART_SIZE) {
-			uint32_t part_size = MIN(block.size - part, FLASHING_PART_SIZE);
+		uint32_t head = address - block.address;
+		uint32_t length = MIN(block.size - head, range->size - offset);
+		if (length != block.size)
+			memcpy(flashing_buffer, (const void *) block.address, block.size);
+		for (uint32_t part = 0; part < length; part += FLASHING_PART_SIZE) {
+			uint32_t part_size = MIN(length - part, FLASHING_PART_SIZE);
 			if (!progress(address, done + offset + part, total))
 				return (flashing_result_t) { .outcome = FLASHING_CANCELLED, .flash = { .address = address } };
-			if (!storage_read(file, range->file_offset + offset + part, flashing_buffer + part, part_size))
+			uint8_t *data = flashing_buffer + head + part;
+			if (!storage_read(file, range->file_offset + offset + part, data, part_size))
 				return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = failure };
 		}
 
-		md5_update(&md5, flashing_buffer, block.size);
+		md5_update(&md5, flashing_buffer + head, length);
 		flash_result_t result = flash_block_write(&block, flashing_buffer);
 		if (result.status != FLASH_STATUS_DONE)
 			return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = result };
-		offset += block.size;
+		offset += length;
 	}
 	md5_finish(&md5, range->md5);
 	return (flashing_result_t) { .outcome = FLASHING_DONE };
@@ -118,14 +123,6 @@ flashing_result_t flashing_write(
 		if (range->file_offset > file_size || range->size > file_size - range->file_offset)
 			return failure;
 		if (range->size == 0 || range->size > UINT32_MAX - total)
-			return failure;
-
-		uint32_t start = chip->address + range->flash_offset;
-		uint32_t end = start + range->size;
-		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, start, &block) || start != block.address)
-			return failure;
-		if (!flash_get_block(FLASH_SPACE_MAIN, end - 1, &block) || end != block.address + block.size)
 			return failure;
 		total += range->size;
 	}

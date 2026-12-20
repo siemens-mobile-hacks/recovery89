@@ -3,7 +3,6 @@
 
 #include "boot.h"
 #include "elf.h"
-#include "fat.h"
 #include "watchdog.h"
 
 #define SERIAL_RECOVERY_BASE	0xB0100000
@@ -18,7 +17,7 @@
 extern const uint8_t serial_recovery_start[];
 extern const uint8_t serial_recovery_end[];
 
-bool fat_read(__attribute__((unused)) fat_file_t *_file, uint32_t offset, void *buffer, uint32_t size) {
+static bool serial_read_recovery(__attribute__((unused)) void *_context, uint32_t offset, void *buffer, uint32_t size) {
 	if (offset > (uint32_t) (serial_recovery_end - serial_recovery_start) ||
 		size > (uint32_t) (serial_recovery_end - serial_recovery_start) - offset)
 		return false;
@@ -59,9 +58,9 @@ int main(void) {
 	stopwatch_update();
 	cpu_enable_irq(true);
 
-	fat_file_t file = { 0 };
+	elf_reader_t reader = { .read = serial_read_recovery };
 	uint32_t entry;
-	if (!elf_load(&file, SERIAL_RECOVERY_BASE, SERIAL_RECOVERY_LIMIT, &entry)) {
+	if (!elf_load(&reader, SERIAL_RECOVERY_BASE, SERIAL_RECOVERY_LIMIT, &entry)) {
 		while (true)
 			wdt_serve();
 	}

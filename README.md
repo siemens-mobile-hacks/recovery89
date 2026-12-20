@@ -2,19 +2,50 @@
 
 ![Recovery89 main menu on a BenQ-Siemens EL71](docs/screenshots/menu.png)
 
-Recovery89 lets you restore a BenQ-Siemens EL71 or E71 from a memory card,
-even when the firmware won’t start.
+Recovery89 lets you restore a BenQ-Siemens EL71, E71 or S68 from a memory card or from the phone’s own memory, even when the firmware won’t start.
 
 [Installation](#installation)
 
-## Restore from SD card
+## Memory card or phone memory
+
+![Restore flash asking for the memory card or the phone memory](docs/screenshots/drives.png)
+
+Restore, backup, patch and Run ELF first ask where the files are:
+
+- “Memory card”;
+- “Phone memory”, the FFS drive `0:`. Without a card Recovery89 goes there directly.
+
+A file on the phone memory cannot change the flash that holds it.
+Recovery89 refuses to restore or back up a region that overlaps the FFS when the file is on the FFS.
+
+## Restore flash
 
 ![Restore options with All except bootcore selected](docs/screenshots/restore.png)
 
 Restore a full backup or a single region from a `.bin` file.
 Choose “All except bootcore” to keep Recovery89 installed.
 
-## Backup to SD card
+### Write a file at an address
+
+![Address of a file prefilled with the start of FIRMWARE](docs/screenshots/address.png)
+
+Any other `.bin` file goes to an address you choose. A region file can too: press OK (“Address”).
+
+1. Pick the target region. FIRMWARE is selected by default.
+2. Edit the address. It starts at the region’s start; `A0040000` and the offset `40000` mean the same.
+3. Confirm. Recovery89 warns when the file goes beyond the region or overwrites the bootcore.
+
+Hex digits are typed as on a phone keypad:
+
+| Key | Press repeatedly for |
+|---|---|
+| `2` | `2`, `A`, `B`, `C` |
+| `3` | `3`, `D`, `E`, `F` |
+| other digits | the digit |
+
+The address and the size need no block alignment: the rest of each block keeps its contents.
+
+## Backup flash
 
 ![Flash regions and their sizes in the backup menu](docs/screenshots/backup.png)
 
@@ -25,8 +56,69 @@ Recovery89 saves the files in `/backup/` and verifies each one.
 
 ![Applying a VKP patch from the memory card](docs/screenshots/patch.png)
 
-Choose a `.vkp` file on the card to apply or undo a patch.
+Choose a `.vkp` file to apply or undo a patch.
 Recovery89 checks for conflicts before you confirm.
+
+## Run ELF
+
+![ELF files in /boot on the memory card](docs/screenshots/elf.png)
+
+Choose a program to start it instead of Recovery89:
+
+- a bare-metal ARM `.elf` file;
+- a `.img` image for Preloader89: a PMB8876 Siemens BSP image, loaded at the address in its header and started there. The board in the header is not checked.
+
+| Program | SDRAM starts at |
+|---|---|
+| linked for `0xB0000000` | `0xB0000000` |
+| any other, including a position-independent ELF | `0xA8000000` |
+
+The program may take all of SDRAM except the last 1 MiB, which the loader uses: 7 MiB of 8 MiB, 15 MiB of 16 MiB.
+Recovery89 measures the SDRAM when it starts; “Phone info” shows its size.
+
+How the program starts:
+
+1. Recovery89 stops the hardware it used and turns off the MMU, the caches and interrupts.
+2. A loader in the internal SRAM reads the file into SDRAM, over Recovery89 itself.
+3. The loader jumps to the program. If it cannot read the file, the phone restarts into the firmware.
+
+## Boot menu (boot.ini)
+
+![Boot menu counting down to the default item](docs/screenshots/boot-menu.png)
+
+When a `boot.ini` exists, Recovery89 starts with a boot menu instead of the main menu.
+Each section of `boot.ini` adds an item that starts a program, given by `elf` or `img`:
+
+```ini
+; comments start with ; or #
+timeout = 5
+default = Linux
+
+[Linux]
+elf = /boot/linux.elf
+```
+
+Keys before the first section set up the menu:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `timeout` | Seconds before the default item starts; `0` waits for a key. Up to 3600. | `5` |
+| `default` | Name of the section that is selected and started when the time runs out. | first section |
+
+In the boot menu:
+
+- any key stops the countdown;
+- “Emergency Recovery” or Back opens the main menu, which lists the same items under “Reboot system now”.
+
+Recovery89 reads both files, in this order:
+
+| Drive | File |
+|---|---|
+| memory card | `/boot/boot.ini` |
+| phone memory | `/System/boot/boot.ini` |
+
+A path in `boot.ini` is relative to its own drive.
+When both files set `timeout` or `default`, the phone memory value wins.
 
 ## Start V-Klay via USB
 
@@ -50,8 +142,9 @@ Eject both before disconnecting.
 
 ## Installation
 
-1. Copy `build/recovery.elf` to `/boot/recovery.elf` on a FAT16, FAT32 or exFAT memory card.
+1. Copy `build/recovery.elf` to `/boot/recovery.elf` on a FAT16, FAT32 or exFAT memory card, or to `0:\System\boot\recovery.elf` in the phone memory. The S68 has no card slot and needs the phone memory.
 2. Back up the phone’s flash, then apply the bootcore patch `build/emergency_menu.vkp`. Stop if the flasher reports a conflict.
-3. Insert the card. With the phone off, hold `*` and `#`, then press the red power key.
+3. With the phone off, hold `*`, then press the red power key.
 
-To update Recovery89, replace `/boot/recovery.elf` on the card. You only need to install the patch once.
+Recovery89 starts from the memory card when the card has it, otherwise from the phone memory.
+To update Recovery89, replace `recovery.elf`. You only need to install the patch once.

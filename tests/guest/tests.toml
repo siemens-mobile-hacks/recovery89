@@ -2,6 +2,12 @@
 devices = ["siemens-el71"]
 emulator_args = ["--sdcard", "{build_dir}/recovery-elf.img"]
 
+[recovery-multiboot]
+devices = ["siemens-el71"]
+
+[recovery-bsp-image]
+devices = ["siemens-el71"]
+
 [recovery-flash-disk]
 devices = ["siemens-s75"]
 

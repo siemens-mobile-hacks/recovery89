@@ -1,6 +1,9 @@
 #pragma once
 
+#include <sieffs.h>
 #include <stdint.h>
+
+#define BOARD_FFS_LAYOUT	SIEFFS_LAYOUT_ELKA
 
 enum board_hwid {
 	BOARD_HWID_S68 = 0x24,

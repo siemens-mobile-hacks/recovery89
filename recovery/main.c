@@ -2,24 +2,31 @@
 #include <pmic/D1094XX.h>
 #include <usb-cdc-acm.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "board.h"
 #include "boot.h"
 #include "cache.h"
 #include "chaos.h"
+#include "bsp-image.h"
+#include "elf.h"
 #include "ffs-disk.h"
+#include "ffs-volume.h"
 #include "flash-disk.h"
 #include "flashing.h"
 #include "fullflash.h"
 #include "keypad.h"
+#include "launcher.h"
 #include "lcd.h"
+#include "multiboot.h"
 #include "pasic.h"
 #include "patching.h"
 #include "regions.h"
 #include "reset.h"
 #include "rtc.h"
 #include "sd.h"
+#include "sdram.h"
 #include "storage.h"
 #include "ui.h"
 #include "usb-link.h"
@@ -37,12 +44,17 @@
 #define EMERGENCY_MAX_HEX_BYTES	16
 #define EMERGENCY_MB			(1024 * 1024)
 #define EMERGENCY_FAT_EPOCH_YEAR	1980
+#define EMERGENCY_SDRAM_BASE	0xA8000000
+#define EMERGENCY_EXTRAM_BASE	0xB0000000
+#define EMERGENCY_DMAC_CHANNELS	8
+#define EMERGENCY_BOOT_INI_MAX	4096
 
 enum emergency_menu_item {
 	EMERGENCY_MENU_REBOOT,
 	EMERGENCY_MENU_APPLY,
 	EMERGENCY_MENU_BACKUP,
 	EMERGENCY_MENU_PATCH,
+	EMERGENCY_MENU_RUN_ELF,
 	EMERGENCY_MENU_CHAOS,
 	EMERGENCY_MENU_FULLFLASH,
 	EMERGENCY_MENU_STORAGE,
@@ -60,9 +72,10 @@ struct emergency_lines_t {
 
 static const char *const EMERGENCY_MENU_ITEMS[] = {
 	[EMERGENCY_MENU_REBOOT] = "Reboot system now",
-	[EMERGENCY_MENU_APPLY] = "Restore from SD card",
-	[EMERGENCY_MENU_BACKUP] = "Backup to SD card",
+	[EMERGENCY_MENU_APPLY] = "Restore flash",
+	[EMERGENCY_MENU_BACKUP] = "Backup flash",
 	[EMERGENCY_MENU_PATCH] = "Apply patch (VKP)",
+	[EMERGENCY_MENU_RUN_ELF] = "Run ELF",
 	[EMERGENCY_MENU_CHAOS] = "Start V-Klay via USB",
 	[EMERGENCY_MENU_FULLFLASH] = "Mount Fullflash via USB",
 	[EMERGENCY_MENU_STORAGE] = "Mount SD & FFS via USB",
@@ -81,6 +94,13 @@ static region_t emergency_regions[REGION_MAX_COUNT];
 static uint32_t emergency_region_count;
 static region_t emergency_image_regions[REGION_MAX_COUNT];
 static uint32_t emergency_image_region_count;
+static multiboot_menu_t emergency_boot_menu = { .timeout_s = MULTIBOOT_DEFAULT_TIMEOUT_S };
+
+_Static_assert(STORAGE_PATH_MAX + 1 <= LAUNCHER_PATH_MAX,
+	"A storage path and its FFS slash fit into a launcher request");
+
+extern const uint8_t launcher_image_start[];
+extern const uint8_t launcher_image_end[];
 
 static void emergency_add_line(emergency_lines_t *lines, const char *format, ...) {
 	if (lines->count == EMERGENCY_MAX_LINES)
@@ -147,19 +167,30 @@ static void emergency_add_hex_line(emergency_lines_t *lines, const char *label, 
 	emergency_add_line(lines, "%s\t%s", label, hex);
 }
 
-static void __attribute__((noreturn)) emergency_reboot(void) {
+static void emergency_shutdown(void) {
 	if (emergency_has_pasic) {
 		pasic_restore_registers();
 		pasic_extend_watchdog_timeout();
 	}
 	sd_power_off();
 	watchdog_stop();
-
-	reset_request_normal_mode();
+	cpu_enable_fiq(false);
 	for (uint32_t irq = 0; irq < VIC_IRQ_COUNT; irq++)
 		VIC_CON(irq) = 0;
+	for (uint32_t channel = 0; channel < EMERGENCY_DMAC_CHANNELS; channel++)
+		DMAC_CH_CONFIG(channel) = 0;
+	DMAC_CONFIG = 0;
+	DIF_CLC = MOD_CLC_DISR;
+	MMCI_CLC = MOD_CLC_DISR;
+	GPTU_CLC(GPTU0) = MOD_CLC_DISR;
+	I2C_CLC = MOD_CLC_DISR;
 	cache_disable();
 	watchdog_stop_pmic();
+}
+
+static void __attribute__((noreturn)) emergency_reboot(void) {
+	reset_request_normal_mode();
+	emergency_shutdown();
 	reset_execute_from_sram(emergency_boot_addrsel0);
 }
 
@@ -194,7 +225,7 @@ static void emergency_add_card_info(emergency_lines_t *lines) {
 		sd_get_bus_clock() / 1000000);
 
 	storage_info_t info;
-	if (storage_mount() && storage_get_info(&info)) {
+	if (storage_mount(STORAGE_DRIVE_CARD, false) && storage_get_info(&info)) {
 		emergency_add_line(lines, "FS\t%s, %lu MB, %lu MB free", info.is_exfat ? "exFAT" : "FAT",
 			info.total_mb, info.free_mb);
 	} else {
@@ -217,6 +248,7 @@ static void emergency_show_info(void) {
 	} else {
 		emergency_add_line(&lines, "PMIC\tnot found");
 	}
+	emergency_add_line(&lines, "RAM\t%lu MB", sdram_get_size() >> 20);
 	for (uint32_t i = 0; i < flash_get_chip_count(); i++) {
 		const flash_chip_t *flash = flash_get_chip(i);
 		emergency_add_line(&lines, "Flash\tCS%u, %04X:%04X, %lu MB", flash->cs, flash->vid, flash->pid[0],
@@ -254,10 +286,8 @@ static void emergency_show_info(void) {
 	ui_show_text("Phone info", lines.pointers, lines.count);
 }
 
-static bool emergency_open_card(void) {
-	ui_show_spinner();
-	emergency_enable_card_clock();
-	switch (sd_init()) {
+static bool emergency_open_card(enum sd_status status, bool is_writable) {
+	switch (status) {
 		case SD_STATUS_OK:
 			break;
 		case SD_STATUS_NO_CARD:
@@ -270,7 +300,7 @@ static bool emergency_open_card(void) {
 			emergency_show_message("SD card", "Card I/O error.", NULL);
 			return false;
 	}
-	if (!storage_mount()) {
+	if (!storage_mount(STORAGE_DRIVE_CARD, is_writable)) {
 		sd_power_off();
 		emergency_show_message("SD card", "No FAT or exFAT partition.", NULL);
 		return false;
@@ -278,13 +308,44 @@ static bool emergency_open_card(void) {
 	return true;
 }
 
-static const flash_chip_t *emergency_prepare_card(void) {
+static bool emergency_open_ffs(bool is_writable) {
+	ui_show_spinner();
+	if (storage_mount(STORAGE_DRIVE_FFS, is_writable))
+		return true;
+	emergency_show_message("Phone memory", "Cannot mount the FFS.", NULL);
+	return false;
+}
+
+static bool emergency_open_storage(const char *title, bool is_writable) {
+	static const char *const DRIVES[] = {
+		[STORAGE_DRIVE_CARD] = "Memory card",
+		[STORAGE_DRIVE_FFS] = "Phone memory",
+	};
+	ui_show_spinner();
+	emergency_enable_card_clock();
+	enum sd_status status = sd_init();
+	if (status == SD_STATUS_NO_CARD) {
+		sd_power_off();
+		return emergency_open_ffs(is_writable);
+	}
+	switch (ui_menu(title, DRIVES, ARRAY_SIZE(DRIVES), STORAGE_DRIVE_CARD)) {
+		case STORAGE_DRIVE_CARD:
+			return emergency_open_card(status, is_writable);
+		case STORAGE_DRIVE_FFS:
+			sd_power_off();
+			return emergency_open_ffs(is_writable);
+	}
+	sd_power_off();
+	return false;
+}
+
+static const flash_chip_t *emergency_prepare_storage(const char *title, bool is_writable) {
 	const flash_chip_t *chip = flashing_mount();
 	if (!chip) {
 		emergency_show_message("Flash", "Flash chip not detected.", NULL);
 		return NULL;
 	}
-	if (!emergency_open_card())
+	if (!emergency_open_storage(title, is_writable))
 		return NULL;
 	fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip->size };
 	emergency_region_count = regions_scan(chip, &reader, emergency_regions);
@@ -315,14 +376,14 @@ static void emergency_leave_dir(char *path) {
 	}
 }
 
-static storage_file_t *emergency_select_file(const char *extension) {
+static storage_file_t *emergency_select_file(const char *extensions) {
 	static char labels[EMERGENCY_MAX_FILES + 1][UI_LINE_SIZE];
 	const char *items[EMERGENCY_MAX_FILES + 1];
 	char path[STORAGE_PATH_MAX] = "";
 
 	while (true) {
 		ui_show_spinner();
-		uint32_t count = storage_list(path, extension, emergency_entries, EMERGENCY_MAX_FILES);
+		uint32_t count = storage_list(path, extensions, emergency_entries, EMERGENCY_MAX_FILES);
 		bool is_root = path[0] == 0;
 		uint32_t first = is_root ? 0 : 1;
 		if (!is_root) {
@@ -340,7 +401,7 @@ static storage_file_t *emergency_select_file(const char *extension) {
 		uint32_t item_count = first + count;
 		if (item_count == 0) {
 			char line[UI_LINE_SIZE];
-			snprintf(line, sizeof(line), "No %s files or folders on the card.", extension);
+			snprintf(line, sizeof(line), "No %s files or folders.", extensions);
 			emergency_show_message(title, line, NULL);
 			return NULL;
 		}
@@ -516,25 +577,111 @@ static const region_t *emergency_find_file_region(storage_file_t *file) {
 	return NULL;
 }
 
-static uint32_t emergency_plan_region_file(storage_file_t *file, flashing_range_t *ranges) {
-	const region_t *region = emergency_find_file_region(file);
-	if (!region) {
-		char line[UI_LINE_SIZE];
-		snprintf(line, sizeof(line), "No region matches this file (%lu bytes).", storage_get_size(file));
-		emergency_show_message("Unknown image", line, NULL);
+static bool emergency_parse_address(const char *text, uint32_t *offset) {
+	char *end;
+	uint32_t address = strtoul(text, &end, 16);
+	if (end == text || *end != 0)
+		return false;
+	*offset = address >= FLASHING_BASE ? address - FLASHING_BASE : address;
+	return true;
+}
+
+static bool emergency_edit_address(
+	storage_file_t *file,
+	const flash_chip_t *chip,
+	const region_t *region,
+	flashing_range_t *ranges
+) {
+	uint32_t size = storage_get_size(file);
+	char text[sizeof("A0000000")];
+	snprintf(text, sizeof(text), "%08lX", FLASHING_BASE + region->start);
+	char prompt[UI_LINE_SIZE];
+	snprintf(prompt, sizeof(prompt), "Address for %lu bytes:", size);
+	const char *prompt_lines[] = { prompt };
+
+	while (ui_edit_hex(file->name, prompt_lines, ARRAY_SIZE(prompt_lines), text, sizeof(text))) {
+		uint32_t offset;
+		if (!emergency_parse_address(text, &offset)) {
+			emergency_show_message(file->name, "Enter a hex address.", NULL);
+			continue;
+		}
+		if (offset >= chip->size || size > chip->size - offset) {
+			emergency_show_message(file->name, "The file does not fit into the flash at this address.", NULL);
+			continue;
+		}
+
+		emergency_lines_t lines = { .count = 0 };
+		emergency_add_line(&lines, "Writes %08lX-%08lX, %lu bytes.", FLASHING_BASE + offset,
+			FLASHING_BASE + offset + size - 1, size);
+		bool is_inside_region = offset >= region->start && offset - region->start + size <= region->size;
+		if (!is_inside_region)
+			emergency_add_line(&lines, "This goes beyond %s!", region->name);
+		if (offset < emergency_regions[REGION_INDEX_BOOTCORE].size)
+			emergency_add_line(&lines, "This overwrites the bootcore!");
+		if (ui_confirm(file->name, lines.pointers, lines.count, "Continue")) {
+			ranges[0] = (flashing_range_t) { .flash_offset = offset, .file_offset = 0, .size = size };
+			return true;
+		}
+	}
+	return false;
+}
+
+static uint32_t emergency_plan_address(
+	storage_file_t *file,
+	const flash_chip_t *chip,
+	const region_t *preferred,
+	flashing_range_t *ranges
+) {
+	if (storage_get_size(file) == 0) {
+		emergency_show_message(file->name, "The file is empty.", NULL);
 		return 0;
 	}
+
+	char labels[REGION_MAX_COUNT][UI_LINE_SIZE];
+	const char *pointers[REGION_MAX_COUNT];
+	const region_t *choices[REGION_MAX_COUNT];
+	uint32_t count = 0;
+	uint32_t selected = 0;
+	for (uint32_t i = REGION_INDEX_BOOTCORE; i < emergency_region_count; i++) {
+		const region_t *region = &emergency_regions[i];
+		if (!preferred && region->start == REGION_FIRMWARE_START)
+			preferred = region;
+		if (region == preferred)
+			selected = count;
+		snprintf(labels[count], UI_LINE_SIZE, "%s\t%08lX", region->name, FLASHING_BASE + region->start);
+		pointers[count] = labels[count];
+		choices[count++] = region;
+	}
+
+	while (true) {
+		selected = ui_menu("Write to", pointers, count, selected);
+		if (selected == UI_MENU_CANCELLED)
+			return 0;
+		if (emergency_edit_address(file, chip, choices[selected], ranges))
+			return 1;
+	}
+}
+
+static uint32_t emergency_plan_region_file(storage_file_t *file, const flash_chip_t *chip, flashing_range_t *ranges) {
+	const region_t *region = emergency_find_file_region(file);
+	if (!region)
+		return emergency_plan_address(file, chip, NULL, ranges);
 
 	emergency_lines_t lines = { .count = 0 };
 	emergency_add_line(&lines, "Region file for %s at %08lX, %lu KB.", region->name, FLASHING_BASE + region->start,
 		region->size >> 10);
 	if (region == &emergency_regions[REGION_INDEX_BOOTCORE])
 		emergency_add_line(&lines, "This overwrites the bootcore!");
-	if (!ui_confirm(file->name, lines.pointers, lines.count, "Continue"))
-		return 0;
-
-	ranges[0] = (flashing_range_t) { .flash_offset = region->start, .file_offset = 0, .size = region->size };
-	return 1;
+	switch (ui_choose(file->name, lines.pointers, lines.count, "Continue", "Address")) {
+		case UI_CHOICE_LEFT:
+			ranges[0] = (flashing_range_t) { .flash_offset = region->start, .file_offset = 0, .size = region->size };
+			return 1;
+		case UI_CHOICE_OK:
+			return emergency_plan_address(file, chip, region, ranges);
+		case UI_CHOICE_BACK:
+			break;
+	}
+	return 0;
 }
 
 static const char *emergency_get_flash_status_name(enum flash_status status) {
@@ -585,8 +732,20 @@ static void emergency_show_flashing_result(const char *title, const flashing_res
 	}
 }
 
+static bool emergency_refuse_ffs_overwrite(const flashing_range_t *ranges, uint32_t count) {
+	if (storage_get_drive() != STORAGE_DRIVE_FFS)
+		return false;
+	for (uint32_t i = 0; i < count; i++) {
+		if (ffs_volume_overlaps(FLASHING_BASE + ranges[i].flash_offset, ranges[i].size)) {
+			emergency_show_message("Phone memory", "The image would overwrite the FFS it is stored on.", NULL);
+			return true;
+		}
+	}
+	return false;
+}
+
 static void emergency_apply_image(void) {
-	const flash_chip_t *chip = emergency_prepare_card();
+	const flash_chip_t *chip = emergency_prepare_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_APPLY], false);
 	if (!chip)
 		return;
 
@@ -596,14 +755,19 @@ static void emergency_apply_image(void) {
 	if (file && storage_get_size(file) == chip->size) {
 		range_count = emergency_plan_full_image(file, chip, ranges);
 	} else if (file) {
-		range_count = emergency_plan_region_file(file, ranges);
+		range_count = emergency_plan_region_file(file, chip, ranges);
 	}
+	if (emergency_refuse_ffs_overwrite(ranges, range_count))
+		range_count = 0;
 
-	const char *warning[] = { "Do not remove the battery or the card while writing." };
+	bool is_card = storage_get_drive() == STORAGE_DRIVE_CARD;
+	const char *warning[] = {
+		is_card ? "Do not remove the battery or the card while writing." : "Do not remove the battery while writing.",
+	};
 	if (range_count == 0 || !ui_confirm(file->name, warning, ARRAY_SIZE(warning), "Write")) {
 		if (file)
 			storage_close(file);
-		sd_power_off();
+		storage_unmount();
 		return;
 	}
 
@@ -612,7 +776,7 @@ static void emergency_apply_image(void) {
 	ui_progress_start("Restore", operation, true);
 	flashing_result_t result = flashing_write(file, ranges, range_count, emergency_show_progress);
 	storage_close(file);
-	sd_power_off();
+	storage_unmount();
 	fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip->size };
 	for (uint32_t i = 0; i < range_count && result.outcome == FLASHING_DONE; i++) {
 		emergency_start_flash_verification();
@@ -670,8 +834,22 @@ static enum flashing_outcome emergency_backup_region(
 	return outcome;
 }
 
-static void emergency_backup_to_card(void) {
-	if (!emergency_prepare_card())
+static bool emergency_refuse_ffs_backup(const bool *checked) {
+	if (storage_get_drive() != STORAGE_DRIVE_FFS)
+		return false;
+	for (uint32_t i = 0; i < emergency_region_count; i++) {
+		const region_t *region = &emergency_regions[i];
+		if (checked[i] && ffs_volume_overlaps(FLASHING_BASE + region->start, region->size)) {
+			emergency_show_message("Phone memory", "Regions with the FFS cannot be backed up to the FFS.", NULL);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void emergency_backup_flash(void) {
+	const char *title = EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_BACKUP];
+	if (!emergency_prepare_storage(title, true))
 		return;
 
 	char labels[REGION_MAX_COUNT][UI_LINE_SIZE];
@@ -681,8 +859,9 @@ static void emergency_backup_to_card(void) {
 		emergency_format_region(labels[i], &emergency_regions[i]);
 		pointers[i] = labels[i];
 	}
-	if (!ui_checklist("Backup to SD card", pointers, checked, emergency_region_count)) {
-		sd_power_off();
+	bool is_selected = ui_checklist(title, pointers, checked, emergency_region_count);
+	if (!is_selected || emergency_refuse_ffs_backup(checked)) {
+		storage_unmount();
 		return;
 	}
 
@@ -704,7 +883,8 @@ static void emergency_backup_to_card(void) {
 		if (outcome == FLASHING_DONE)
 			emergency_add_line(&lines, "%s saved (MD5 OK)", emergency_regions[i].name);
 	}
-	sd_power_off();
+	bool is_card = storage_get_drive() == STORAGE_DRIVE_CARD;
+	storage_unmount();
 
 	if (count == 0) {
 		emergency_add_line(&lines, "No region selected.");
@@ -715,19 +895,20 @@ static void emergency_backup_to_card(void) {
 	} else if (outcome == FLASHING_VERIFY_FAILED) {
 		emergency_add_line(&lines, "Cannot read back the backup.");
 	} else if (outcome == FLASHING_FAILED) {
-		emergency_add_line(&lines, "Card I/O error. Check the backup file.");
+		emergency_add_line(&lines, "%s Check the backup file.", is_card ? "Card I/O error." : "FFS write error.");
 	}
 	ui_show_text("Backup", lines.pointers, lines.count);
 }
 
 static bool emergency_load_patch(storage_file_t *file) {
+	vkp_patch_t *patch = &workspace.ffs.patch;
 	vkp_reader_t reader = { .read = emergency_read_file, .context = file, .length = storage_get_size(file) };
 	ui_show_spinner();
-	if (vkp_parse(&reader, &workspace.patch))
+	if (vkp_parse(&reader, patch))
 		return true;
 
 	char line[UI_LINE_SIZE];
-	snprintf(line, sizeof(line), "Line %lu: %s.", workspace.patch.error_line, vkp_get_error_name(workspace.patch.error));
+	snprintf(line, sizeof(line), "Line %lu: %s.", patch->error_line, vkp_get_error_name(patch->error));
 	emergency_show_message(file->name, line, NULL);
 	return false;
 }
@@ -754,11 +935,12 @@ static bool emergency_choose_patch_direction(
 			apply->conflicts, apply->conflict_address, apply->conflict_line);
 	}
 
+	const vkp_patch_t *patch = &workspace.ffs.patch;
 	uint32_t bytes = 0;
-	for (uint32_t i = 0; i < workspace.patch.count; i++)
-		bytes += workspace.patch.writes[i].size;
+	for (uint32_t i = 0; i < patch->count; i++)
+		bytes += patch->writes[i].size;
 	emergency_add_line(&lines, "");
-	emergency_add_line(&lines, "Writes\t%lu, %lu bytes", workspace.patch.count, bytes);
+	emergency_add_line(&lines, "Writes\t%lu, %lu bytes", patch->count, bytes);
 	if (apply->is_bootcore_changed || revert->is_bootcore_changed)
 		emergency_add_line(&lines, UI_MARK_BAD "The patch changes the bootcore!");
 	return ui_choose(name, lines.pointers, lines.count, action, NULL) == UI_CHOICE_LEFT;
@@ -773,21 +955,22 @@ static bool emergency_confirm_patch(const char *name, const patching_check_t *ch
 }
 
 static void emergency_apply_patch(void) {
-	if (!emergency_prepare_card())
+	if (!emergency_prepare_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_PATCH], false))
 		return;
 
 	storage_file_t *file = emergency_select_file(".vkp");
 	bool is_loaded = file && emergency_load_patch(file);
 	if (file)
 		storage_close(file);
-	sd_power_off();
+	storage_unmount();
 	if (!is_loaded)
 		return;
 
+	const vkp_patch_t *patch = &workspace.ffs.patch;
 	patching_check_t apply;
 	patching_check_t revert;
-	patching_check(&workspace.patch, PATCHING_APPLY, &apply);
-	patching_check(&workspace.patch, PATCHING_REVERT, &revert);
+	patching_check(patch, PATCHING_APPLY, &apply);
+	patching_check(patch, PATCHING_REVERT, &revert);
 
 	enum patching_direction direction;
 	if (!emergency_choose_patch_direction(file->name, &apply, &revert, &direction))
@@ -797,9 +980,142 @@ static void emergency_apply_patch(void) {
 		return;
 
 	ui_progress_start(direction == PATCHING_APPLY ? "Apply patch" : "Revert patch", file->name, true);
-	flashing_result_t result = patching_execute(&workspace.patch, direction, emergency_show_progress,
+	flashing_result_t result = patching_execute(patch, direction, emergency_show_progress,
 		emergency_start_flash_verification);
 	emergency_show_flashing_result(direction == PATCHING_APPLY ? "Apply patch" : "Revert patch", &result);
+}
+
+static bool emergency_get_program_span(
+	const elf_reader_t *reader,
+	uint32_t size,
+	enum launcher_format *format,
+	elf_span_t *span
+) {
+	struct bsp_image_header header;
+	if (bsp_image_read_header(reader, size, &header)) {
+		*format = LAUNCHER_FORMAT_BSP_IMAGE;
+		*span = (elf_span_t) { .start = header.load_address, .end = header.load_address + size };
+		return true;
+	}
+	*format = LAUNCHER_FORMAT_ELF;
+	return elf_get_span(reader, span);
+}
+
+static uint32_t emergency_get_program_base(const elf_span_t *span) {
+	if (!span->is_relocatable && span->start >= EMERGENCY_EXTRAM_BASE)
+		return EMERGENCY_EXTRAM_BASE;
+	return EMERGENCY_SDRAM_BASE;
+}
+
+static bool emergency_is_program_placeable(const elf_span_t *span, uint32_t base) {
+	uint32_t limit = base + sdram_get_size() - LAUNCHER_DATA_SIZE;
+	if (span->is_relocatable)
+		return span->end - span->start <= limit - base;
+	return span->start >= base && span->end <= limit;
+}
+
+static void emergency_start_program(storage_file_t *file) {
+	ui_show_spinner();
+	elf_reader_t reader = { .read = emergency_read_file, .context = file };
+	uint32_t size = storage_get_size(file);
+	enum launcher_format format;
+	elf_span_t span;
+	bool is_program = emergency_get_program_span(&reader, size, &format, &span);
+	storage_close(file);
+	enum storage_drive drive = storage_get_drive();
+	storage_unmount();
+	if (!is_program) {
+		emergency_show_message(file->name, "Not an ARM ELF or a PMB8876 image.", NULL);
+		return;
+	}
+	uint32_t base = emergency_get_program_base(&span);
+	if (!emergency_is_program_placeable(&span, base)) {
+		emergency_show_message(file->name, "The program does not fit into SDRAM.", NULL);
+		return;
+	}
+
+	struct launcher_request request = {
+		.base = base,
+		.boot_addrsel0 = emergency_boot_addrsel0,
+		.card_clock_select = CGU_CON3_MMCI_CLKSEL_PHASE4,
+		.card_clock_hz = cpu_get_phase_freq(4),
+		.drive = drive == STORAGE_DRIVE_FFS ? LAUNCHER_DRIVE_FFS : LAUNCHER_DRIVE_CARD,
+		.format = format,
+		.file_size = size,
+	};
+	snprintf(request.path, sizeof(request.path), "%s%s", drive == STORAGE_DRIVE_FFS ? "/" : "", file->path);
+	emergency_shutdown();
+	memcpy((void *) LAUNCHER_ADDRESS, launcher_image_start, launcher_image_end - launcher_image_start);
+	((void (*)(const struct launcher_request *)) LAUNCHER_ADDRESS)(&request);
+}
+
+static void emergency_run_elf(void) {
+	if (!emergency_open_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_RUN_ELF], false))
+		return;
+	storage_file_t *file = emergency_select_file(".elf/.img");
+	if (!file) {
+		storage_unmount();
+		return;
+	}
+	emergency_start_program(file);
+}
+
+static bool emergency_mount_drive(enum storage_drive drive) {
+	if (drive == STORAGE_DRIVE_FFS)
+		return storage_mount(STORAGE_DRIVE_FFS, false);
+
+	emergency_enable_card_clock();
+	if (sd_init() == SD_STATUS_OK && storage_mount(STORAGE_DRIVE_CARD, false))
+		return true;
+	sd_power_off();
+	return false;
+}
+
+static void emergency_run_boot_entry(const multiboot_entry_t *entry) {
+	ui_show_spinner();
+	if (!emergency_mount_drive(entry->drive)) {
+		emergency_show_message(entry->name, "Cannot open the disk.", NULL);
+		return;
+	}
+	if (!storage_open_path(entry->path, &emergency_file)) {
+		storage_unmount();
+		emergency_show_message(entry->name, "Cannot open the file:", entry->path);
+		return;
+	}
+	emergency_start_program(&emergency_file);
+}
+
+static void emergency_read_boot_ini(enum storage_drive drive, const char *path) {
+	static char text[EMERGENCY_BOOT_INI_MAX];
+	if (!emergency_mount_drive(drive))
+		return;
+	if (storage_open_path(path, &emergency_file)) {
+		uint32_t size = MIN(storage_get_size(&emergency_file), sizeof(text));
+		if (storage_read(&emergency_file, 0, text, size))
+			multiboot_parse(&emergency_boot_menu, text, size, drive);
+		storage_close(&emergency_file);
+	}
+	storage_unmount();
+}
+
+static void emergency_show_boot_menu(void) {
+	const char *items[MULTIBOOT_MAX_ENTRIES + 1];
+	uint32_t recovery_index = emergency_boot_menu.count;
+	for (uint32_t i = 0; i < emergency_boot_menu.count; i++)
+		items[i] = emergency_boot_menu.entries[i].name;
+	items[recovery_index] = "Emergency Recovery";
+
+	uint32_t selected = multiboot_get_default(&emergency_boot_menu);
+	uint32_t timeout_s = emergency_boot_menu.timeout_s;
+	while (true) {
+		emergency_update_header();
+		uint32_t index = ui_menu_countdown("Boot menu", items, recovery_index + 1, selected, timeout_s);
+		if (index == UI_MENU_CANCELLED || index == recovery_index)
+			return;
+		selected = index;
+		timeout_s = 0;
+		emergency_run_boot_entry(&emergency_boot_menu.entries[index]);
+	}
 }
 
 static void emergency_power_off(void) {
@@ -899,7 +1215,7 @@ static void emergency_usb(enum emergency_menu_item item) {
 		disks[count++] = (struct msc_disk) {
 			.name = sd_name, .sectors = sectors, .read = sd_read_blocks, .write = sd_write_blocks,
 		};
-		disks[count++] = ffs_disk_init(SIEFFS_LAYOUT_ELKA, flash_block_write, ffs_name);
+		disks[count++] = ffs_disk_init(BOARD_FFS_LAYOUT, flash_block_write, ffs_name);
 	} else if (item == EMERGENCY_MENU_FULLFLASH) {
 		function = "Fullflash";
 		fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip ? chip->size : 0 };
@@ -1006,14 +1322,34 @@ int main(void) {
 	keypad_configure();
 	ui_init();
 
-	uint32_t selected = EMERGENCY_MENU_APPLY;
+	ui_show_spinner();
+	emergency_read_boot_ini(STORAGE_DRIVE_CARD, MULTIBOOT_CARD_INI);
+	emergency_read_boot_ini(STORAGE_DRIVE_FFS, MULTIBOOT_FFS_INI);
+	if (emergency_boot_menu.count != 0)
+		emergency_show_boot_menu();
+
+	const char *items[ARRAY_SIZE(EMERGENCY_MENU_ITEMS) + MULTIBOOT_MAX_ENTRIES];
+	uint32_t first_boot_entry = EMERGENCY_MENU_REBOOT + 1;
+	uint32_t count = 0;
+	items[count++] = EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_REBOOT];
+	for (uint32_t i = 0; i < emergency_boot_menu.count; i++)
+		items[count++] = emergency_boot_menu.entries[i].name;
+	for (uint32_t i = first_boot_entry; i < ARRAY_SIZE(EMERGENCY_MENU_ITEMS); i++)
+		items[count++] = EMERGENCY_MENU_ITEMS[i];
+
+	uint32_t selected = EMERGENCY_MENU_APPLY + emergency_boot_menu.count;
 	while (true) {
 		emergency_update_header();
-		uint32_t item = ui_menu("Emergency Recovery", EMERGENCY_MENU_ITEMS, ARRAY_SIZE(EMERGENCY_MENU_ITEMS), selected);
-		if (item == UI_MENU_CANCELLED)
+		uint32_t index = ui_menu("Emergency Recovery", items, count, selected);
+		if (index == UI_MENU_CANCELLED)
 			continue;
-		selected = item;
+		selected = index;
 
+		if (index >= first_boot_entry && index < first_boot_entry + emergency_boot_menu.count) {
+			emergency_run_boot_entry(&emergency_boot_menu.entries[index - first_boot_entry]);
+			continue;
+		}
+		uint32_t item = index < first_boot_entry ? index : index - emergency_boot_menu.count;
 		switch ((enum emergency_menu_item) item) {
 			case EMERGENCY_MENU_REBOOT:
 				emergency_reboot();
@@ -1022,10 +1358,13 @@ int main(void) {
 				emergency_apply_image();
 				break;
 			case EMERGENCY_MENU_BACKUP:
-				emergency_backup_to_card();
+				emergency_backup_flash();
 				break;
 			case EMERGENCY_MENU_PATCH:
 				emergency_apply_patch();
+				break;
+			case EMERGENCY_MENU_RUN_ELF:
+				emergency_run_elf();
 				break;
 			case EMERGENCY_MENU_CHAOS:
 			case EMERGENCY_MENU_FULLFLASH:

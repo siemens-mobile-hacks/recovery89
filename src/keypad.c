@@ -22,7 +22,17 @@ static const struct keypad_position KEYPAD_MAP[] = {
 	{ KEYPAD_KEY_SEND,			0, 4 },
 	{ KEYPAD_KEY_SOFT_LEFT,		3, 4 },
 	{ KEYPAD_KEY_SOFT_RIGHT,	4, 4 },
+	{ KEYPAD_KEY_1,				1, 0 },
+	{ KEYPAD_KEY_2,				1, 1 },
+	{ KEYPAD_KEY_3,				1, 2 },
+	{ KEYPAD_KEY_4,				2, 0 },
+	{ KEYPAD_KEY_5,				2, 1 },
+	{ KEYPAD_KEY_6,				2, 2 },
+	{ KEYPAD_KEY_7,				3, 0 },
+	{ KEYPAD_KEY_8,				3, 1 },
+	{ KEYPAD_KEY_9,				3, 2 },
 	{ KEYPAD_KEY_STAR,			4, 0 },
+	{ KEYPAD_KEY_0,				4, 1 },
 	{ KEYPAD_KEY_HASH,			4, 2 },
 };
 

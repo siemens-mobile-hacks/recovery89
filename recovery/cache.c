@@ -11,6 +11,7 @@
 #define CACHE_DOMAIN0_CLIENT		1
 #define CACHE_CONTROL_MMU			BIT(0)
 #define CACHE_CONTROL_DCACHE		BIT(2)
+#define CACHE_CONTROL_ICACHE		BIT(12)
 #define CACHE_RAM_SECTION_COUNT		64
 #define CACHE_LINE_SIZE				32
 
@@ -40,7 +41,7 @@ void cache_disable(void) {
 	__asm__ volatile("1: mrc p15, 0, r15, c7, c14, 3\n bne 1b" ::: "cc", "memory");
 	__asm__ volatile("mcr p15, 0, %0, c7, c10, 4" : : "r" (zero) : "memory");
 	__asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r" (control));
-	control &= ~(CACHE_CONTROL_MMU | CACHE_CONTROL_DCACHE);
+	control &= ~(CACHE_CONTROL_MMU | CACHE_CONTROL_DCACHE | CACHE_CONTROL_ICACHE);
 	__asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r" (control) : "memory");
 	__asm__ volatile("mcr p15, 0, %0, c7, c7, 0" : : "r" (zero) : "memory");
 }

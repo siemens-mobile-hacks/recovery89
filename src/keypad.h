@@ -14,9 +14,17 @@ enum keypad_key {
 	KEYPAD_KEY_END,
 	KEYPAD_KEY_STAR,
 	KEYPAD_KEY_HASH,
+	KEYPAD_KEY_0,
+	KEYPAD_KEY_1,
+	KEYPAD_KEY_2,
+	KEYPAD_KEY_3,
+	KEYPAD_KEY_4,
+	KEYPAD_KEY_5,
+	KEYPAD_KEY_6,
+	KEYPAD_KEY_7,
+	KEYPAD_KEY_8,
+	KEYPAD_KEY_9,
 };
-
-#define KEYPAD_EMERGENCY_COMBO	((1U << KEYPAD_KEY_STAR) | (1U << KEYPAD_KEY_HASH) | (1U << KEYPAD_KEY_END))
 
 static inline uint32_t keypad_mask(enum keypad_key key) {
 	return 1U << key;

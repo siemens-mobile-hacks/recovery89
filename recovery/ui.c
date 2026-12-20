@@ -25,6 +25,7 @@
 #define UI_SPRITE_FRAME_MS		60
 #define UI_SPRITE_MAX_SCALE		2
 #define UI_SINE_ONE				4096
+#define UI_MULTITAP_MS			1000
 
 static const uint16_t UI_COLOR_BACKGROUND = 0xFFFF;
 static const uint16_t UI_COLOR_TEXT = 0x0000;
@@ -73,6 +74,21 @@ struct ui_item_layout_t {
 	int32_t label_x;
 	int32_t label_right;
 	int32_t value_x;
+};
+
+static const ui_softkeys_t UI_MENU_SOFTKEYS = { .left = "Select", .ok = "OK", .right = "Back" };
+
+static const char *const UI_HEX_KEY_CHARACTERS[] = {
+	[KEYPAD_KEY_0 - KEYPAD_KEY_0] = "0",
+	[KEYPAD_KEY_1 - KEYPAD_KEY_0] = "1",
+	[KEYPAD_KEY_2 - KEYPAD_KEY_0] = "2ABC",
+	[KEYPAD_KEY_3 - KEYPAD_KEY_0] = "3DEF",
+	[KEYPAD_KEY_4 - KEYPAD_KEY_0] = "4",
+	[KEYPAD_KEY_5 - KEYPAD_KEY_0] = "5",
+	[KEYPAD_KEY_6 - KEYPAD_KEY_0] = "6",
+	[KEYPAD_KEY_7 - KEYPAD_KEY_0] = "7",
+	[KEYPAD_KEY_8 - KEYPAD_KEY_0] = "8",
+	[KEYPAD_KEY_9 - KEYPAD_KEY_0] = "9",
 };
 
 static const int16_t UI_QUARTER_SINE[UI_SPRITE_STEPS / 4 + 1] = {
@@ -462,13 +478,16 @@ static uint32_t ui_list(
 	const char *const *items,
 	uint32_t count,
 	uint32_t selected,
-	bool *checked
+	bool *checked,
+	uint32_t countdown_s
 ) {
 	uint32_t visible = ui.content_lines;
 	uint32_t drawn_first = UINT32_MAX;
 	uint32_t drawn_selected = UINT32_MAX;
 	int32_t scroll = 0;
 	stopwatch_t scroll_paused = 0;
+	stopwatch_t countdown_started = stopwatch_get();
+	uint32_t drawn_remaining_s = 0;
 
 	ui.list_right = count > visible ? ui_get_text_right() : ui.width - ui.margin;
 	ui_draw_frame(title, softkeys);
@@ -498,6 +517,19 @@ static uint32_t ui_list(
 		drawn_first = first;
 		drawn_selected = selected;
 
+		if (countdown_s != 0) {
+			uint32_t elapsed_s = stopwatch_elapsed_ms(countdown_started) / 1000;
+			if (elapsed_s >= countdown_s)
+				return selected;
+			uint32_t remaining_s = countdown_s - elapsed_s;
+			if (remaining_s != drawn_remaining_s) {
+				char countdown[UI_LINE_SIZE];
+				snprintf(countdown, sizeof(countdown), "%s (%lu s)", title, remaining_s);
+				ui_draw_title(countdown);
+			}
+			drawn_remaining_s = remaining_s;
+		}
+
 		enum keypad_key key;
 		if (!ui_poll_key(UI_MARQUEE_STEP_MS, &key)) {
 			int32_t overflow = ui_get_item_overflow(items[selected], checked);
@@ -508,6 +540,10 @@ static uint32_t ui_list(
 				scroll_paused = stopwatch_get();
 			ui_draw_item(selected - first, items[selected], true, checked ? &checked[selected] : NULL, scroll);
 			continue;
+		}
+		if (countdown_s != 0) {
+			countdown_s = 0;
+			ui_draw_title(title);
 		}
 
 		switch (key) {
@@ -536,13 +572,22 @@ static uint32_t ui_list(
 }
 
 uint32_t ui_menu(const char *title, const char *const *items, uint32_t count, uint32_t selected) {
-	static const ui_softkeys_t SOFTKEYS = { .left = "Select", .ok = "OK", .right = "Back" };
-	return ui_list(title, &SOFTKEYS, items, count, selected, NULL);
+	return ui_list(title, &UI_MENU_SOFTKEYS, items, count, selected, NULL, 0);
+}
+
+uint32_t ui_menu_countdown(
+	const char *title,
+	const char *const *items,
+	uint32_t count,
+	uint32_t selected,
+	uint32_t countdown_s
+) {
+	return ui_list(title, &UI_MENU_SOFTKEYS, items, count, selected, NULL, countdown_s);
 }
 
 bool ui_checklist(const char *title, const char *const *items, bool *checked, uint32_t count) {
 	static const ui_softkeys_t SOFTKEYS = { .left = "Start", .ok = "Mark", .right = "Back" };
-	return ui_list(title, &SOFTKEYS, items, count, 0, checked) == UI_LIST_START;
+	return ui_list(title, &SOFTKEYS, items, count, 0, checked, 0) == UI_LIST_START;
 }
 
 static enum ui_choice ui_view_text(
@@ -587,6 +632,61 @@ static enum ui_choice ui_view_text(
 bool ui_confirm(const char *title, const char *const *lines, uint32_t count, const char *action) {
 	ui_softkeys_t softkeys = { .left = action, .ok = NULL, .right = "Cancel" };
 	return ui_view_text(title, &softkeys, lines, count, true) == UI_CHOICE_LEFT;
+}
+
+static void ui_draw_field(uint32_t line, const char *text) {
+	char shown[UI_LINE_SIZE];
+	snprintf(shown, sizeof(shown), "%s_", text);
+	ui_span_t span = ui_make_span(shown, ui.bold, ui.margin, UI_COLOR_INVERTED_TEXT);
+	ui_draw_band(ui_get_line_y(line), ui.line_height, UI_COLOR_SELECTION, &span, 1);
+}
+
+bool ui_edit_hex(const char *title, const char *const *lines, uint32_t count, char *text, uint32_t size) {
+	ui_softkeys_t softkeys = { .left = "OK" };
+	ui_draw_frame(title, &softkeys);
+	uint32_t total = MIN(ui_wrap_lines(lines, count), ui.content_lines - 2);
+	ui_draw_wrapped(0, total);
+	ui_draw_text_line(total + 1, "2: A B C, 3: D E F", ui_content_text);
+
+	uint32_t length = strlen(text);
+	enum keypad_key tapped_key = KEYPAD_KEY_0;
+	uint32_t tap_index = 0;
+	stopwatch_t tapped = 0;
+	bool is_tapping = false;
+	while (true) {
+		softkeys.right = length != 0 ? "Clear" : "Back";
+		ui_draw_softkeys(&softkeys);
+		ui_draw_field(total, text);
+
+		enum keypad_key key = ui_wait_key();
+		if (key == KEYPAD_KEY_SOFT_LEFT || key == KEYPAD_KEY_CENTER)
+			return true;
+		if (key == KEYPAD_KEY_SOFT_RIGHT) {
+			if (length == 0)
+				return false;
+			text[--length] = 0;
+			is_tapping = false;
+			continue;
+		}
+		if (key < KEYPAD_KEY_0 || key > KEYPAD_KEY_9)
+			continue;
+
+		const char *characters = UI_HEX_KEY_CHARACTERS[key - KEYPAD_KEY_0];
+		bool is_same_tap = is_tapping && key == tapped_key && stopwatch_elapsed_ms(tapped) < UI_MULTITAP_MS;
+		if (is_same_tap && characters[1] != 0) {
+			tap_index = (tap_index + 1) % strlen(characters);
+			text[length - 1] = characters[tap_index];
+		} else if (length + 1 < size) {
+			tap_index = 0;
+			text[length++] = characters[0];
+			text[length] = 0;
+		} else {
+			continue;
+		}
+		tapped_key = key;
+		tapped = stopwatch_get();
+		is_tapping = true;
+	}
 }
 
 enum ui_choice ui_choose(const char *title, const char *const *lines, uint32_t count, const char *left, const char *ok) {

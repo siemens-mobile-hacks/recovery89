@@ -21,10 +21,19 @@ stub_enter_sdram:
 	ldr	r12, =stub_run_loader
 	bx	r12
 
+.equ EBU_BASE, 0xF0000000
+.equ EBU_SDRMCON0, 0x50
+.equ EBU_ADDRSEL1, 0x88
+
 .global stub_return_to_bootcore
 .type stub_return_to_bootcore, %function
 stub_return_to_bootcore:
+	ldr	r2, [r1, #0]
+	ldr	r3, [r1, #4]
 	mov	sp, r0
+	mov	r0, #EBU_BASE
+	str	r3, [r0, #EBU_SDRMCON0]
+	str	r2, [r0, #EBU_ADDRSEL1]
 	pop	{r4, lr}
 	ldr	r12, =0xA0001030
 	bx	r12

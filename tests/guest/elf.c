@@ -4,6 +4,7 @@
 
 #include "test.h"
 #include "elf.h"
+#include "fat.h"
 #include "sd.h"
 #include "storage.h"
 #include "workspace.h"
@@ -62,15 +63,20 @@ static void save_image(const char *name, uint32_t size) {
 	assert(storage_close(&file));
 }
 
+static bool read_fat(void *file, uint32_t offset, void *buffer, uint32_t size) {
+	return fat_read(file, offset, buffer, size);
+}
+
 static bool load_image(const char *path, uint32_t limit, uint32_t *entry) {
 	fat_file_t file;
 	assert(fat_open(path, &file));
-	return elf_load(&file, (uint32_t) memory, limit, entry);
+	elf_reader_t reader = { .read = read_fat, .context = &file };
+	return elf_load(&reader, (uint32_t) memory, limit, entry);
 }
 
 void run_tests(void) {
 	assert(test_is_qemu());
-	assert(sd_init() == SD_STATUS_OK && storage_mount());
+	assert(sd_init() == SD_STATUS_OK && storage_mount(STORAGE_DRIVE_CARD, true));
 	char label[STORAGE_NAME_MAX];
 	assert(f_getlabel("", label, NULL) == FR_OK && !strcmp(label, "RECOVERY"));
 	uint32_t base = (uint32_t) memory;

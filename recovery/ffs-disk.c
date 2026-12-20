@@ -1,8 +1,8 @@
 #include "ffs-disk.h"
+#include "ffs-volume.h"
 #include "fat-boot.h"
 #include "workspace.h"
 
-#include <common/flash/flash.h>
 #include <ff.h>
 #include <stddef.h>
 #include <string.h>
@@ -13,16 +13,11 @@
 #define FFS_PREFIX "1:/FFS_0"
 #define FFS_ROOT_LEN (sizeof(FFS_PREFIX) - 1)
 
-static const char NAMES[FFS_VOLUMES][8] = { "FFS_0", "FFS_1", "FFS_2" };
 static struct ffs_map *current;
 static struct ffs_map *pending;
 static uint32_t free_slots;
+static uint32_t free_handles;
 static uint32_t data_sector;
-static flash_program_t program_block;
-static struct ffs_staged_block {
-	uint32_t address;
-	uint32_t size;
-} staged;
 static FATFS fs;
 static struct fat_boot exported_boot;
 static char path[FFS_ROOT_LEN + SIEFFS_PATH_MAX + 1];
@@ -34,137 +29,13 @@ static bool dirty;
 static uint8_t buffer[4096];
 uint32_t ffs_sector_count;
 
-static int ffs_read(sieffs_flash_t *flash, uint32_t offset, void *data, uint32_t size) {
-	struct ffs_partition *part = flash->ctx;
-	uint8_t *bytes = data;
-	while (size) {
-		uint32_t index = offset / flash->block_size;
-		if (index >= flash->nblocks)
-			return SIEFFS_ERR_IO;
-		uint32_t start = offset % flash->block_size;
-		uint32_t length = flash->block_size - start;
-		if (length > size)
-			length = size;
-		if (staged.size && staged.address == part->addresses[index]) {
-			memcpy(bytes, workspace.ffs.block + start, length);
-		} else {
-			flash_read(FLASH_SPACE_MAIN, part->addresses[index] + start, bytes, length);
-		}
-		bytes += length;
-		size -= length;
-		offset += length;
-	}
-	return 0;
-}
-
-static bool ffs_commit_block(void) {
-	if (!staged.size)
-		return true;
-	for (uint32_t offset = 0; offset < staged.size;) {
-		flash_block_t block;
-		uint32_t address = staged.address + offset;
-		if (!flash_get_block(FLASH_SPACE_MAIN, address, &block))
-			return false;
-		if (block.address != address || block.size > staged.size - offset)
-			return false;
-		if (program_block(&block, workspace.ffs.block + offset).status != FLASH_STATUS_DONE)
-			return false;
-		offset += block.size;
-	}
-	staged.size = 0;
-	return true;
-}
-
-static int ffs_stage_block(sieffs_flash_t *flash, uint32_t index) {
-	if (!program_block)
-		return SIEFFS_ERR_ROFS;
-	if (index >= flash->nblocks)
-		return SIEFFS_ERR_IO;
-	struct ffs_partition *part = flash->ctx;
-	uint32_t address = part->addresses[index];
-	if (staged.size && address == staged.address)
-		return 0;
-	if (!ffs_commit_block())
-		return SIEFFS_ERR_IO;
-	staged.address = address;
-	staged.size = flash->block_size;
-	flash_read(FLASH_SPACE_MAIN, address, workspace.ffs.block, staged.size);
-	return 0;
-}
-
-static int ffs_program(sieffs_flash_t *flash, uint32_t offset, const void *data, uint32_t size) {
-	uint32_t start = offset % flash->block_size;
-	if (size > flash->block_size - start)
-		return SIEFFS_ERR_IO;
-	int result = ffs_stage_block(flash, offset / flash->block_size);
-	if (result)
-		return result;
-	memcpy(workspace.ffs.block + start, data, size);
-	return 0;
-}
-
-static int ffs_erase(sieffs_flash_t *flash, uint32_t index) {
-	int result = ffs_stage_block(flash, index);
-	if (result)
-		return result;
-	memset(workspace.ffs.block, 0xFF, staged.size);
-	return 0;
-}
-
-static bool ffs_discover(sieffs_layout_t layout) {
-	for (uint32_t i = 0; i < FFS_VOLUMES; i++) {
-		struct ffs_partition *part = &workspace.ffs.partitions[i];
-		part->flash = (sieffs_flash_t) {
-			.ctx = part, .read = ffs_read, .program = ffs_program, .erase = ffs_erase,
-		};
-	}
-	for (uint32_t i = 0; i < flash_get_chip_count(); i++) {
-		const flash_chip_t *chip = flash_get_chip(i);
-		for (uint32_t offset = 0; offset < chip->size;) {
-			flash_block_t block;
-			if (!flash_get_block(FLASH_SPACE_MAIN, chip->address + offset, &block))
-				return false;
-			uint8_t name[8];
-			uint32_t header = layout == SIEFFS_LAYOUT_ELKA ? block.size - 32 : 0;
-			flash_read(FLASH_SPACE_MAIN, block.address + header, name, sizeof(name));
-			offset += block.size;
-			for (uint32_t j = 0; j < FFS_VOLUMES; j++) {
-				if (memcmp(name, NAMES[j], sizeof(name)))
-					continue;
-				struct ffs_partition *part = &workspace.ffs.partitions[j];
-				sieffs_flash_t *flash = &part->flash;
-				if (flash->nblocks == FFS_MAX_BLOCKS || block.size > sizeof(workspace.ffs.block))
-					return false;
-				if (!flash->nblocks)
-					flash->block_size = block.size;
-				if (flash->block_size != block.size) {
-					if (layout != SIEFFS_LAYOUT_SGOLD2 || block.size > flash->block_size)
-						return false;
-					if (block.address % flash->block_size)
-						return false;
-					uint32_t end = block.address + flash->block_size;
-					flash_block_t last;
-					if (!flash_get_block(FLASH_SPACE_MAIN, end - 1, &last))
-						return false;
-					if (last.chip != chip || last.address + last.size != end)
-						return false;
-					offset = end - chip->address;
-				}
-				part->addresses[flash->nblocks++] = block.address;
-				break;
-			}
-		}
-	}
-	return true;
-}
-
 static sieffs_file_t *ffs_sector_source(uint32_t sector, uint32_t *offset) {
 	uint32_t index = sector - data_sector;
 	struct ffs_cluster cluster = current->clusters[index / FFS_CLUSTER_SECTORS];
 	if (!cluster.file)
 		return NULL;
 	*offset = (cluster.offset * FFS_CLUSTER_SECTORS + index % FFS_CLUSTER_SECTORS) * MSC_SECTOR_SIZE;
-	return &current->files[cluster.file - 1];
+	return &workspace.ffs.handles[current->files[cluster.file - 1]];
 }
 
 static bool ffs_read_sector(uint32_t sector, uint8_t *data) {
@@ -216,14 +87,36 @@ bool ffs_disk_write(uint32_t sector, uint32_t count, const void *data) {
 	return true;
 }
 
+static bool ffs_take_handle(uint16_t *handle) {
+	if (!free_handles)
+		return false;
+	*handle = workspace.ffs.free_handles[--free_handles];
+	memset(&workspace.ffs.handles[*handle], 0, sizeof(workspace.ffs.handles[0]));
+	return true;
+}
+
+static void ffs_collect_free_handles(void) {
+	memset(workspace.ffs.used_handles, 0, sizeof(workspace.ffs.used_handles));
+	for (uint32_t i = 0; i < current->count; i++)
+		workspace.ffs.used_handles[current->files[i]] = true;
+	free_handles = 0;
+	for (uint32_t i = 0; i < FFS_MAX_FILES; i++) {
+		if (!workspace.ffs.used_handles[i])
+			workspace.ffs.free_handles[free_handles++] = i;
+	}
+}
+
 static bool ffs_export_file(sieffs_volume_t *vol, uint32_t size) {
 	if (!size)
 		return true;
 	if (current->count == FFS_MAX_FILES || f_expand(&file, size, 1) != FR_OK)
 		return false;
-	if (sieffs_open(vol, relative, SIEFFS_O_RDONLY, NULL, &current->files[current->count]))
+	uint16_t handle;
+	if (!ffs_take_handle(&handle))
 		return false;
-	current->count++;
+	if (sieffs_open(vol, relative, SIEFFS_O_RDONLY, NULL, &workspace.ffs.handles[handle]))
+		return false;
+	current->files[current->count++] = handle;
 	uint32_t first = file.obj.sclust - 2;
 	for (uint32_t i = 0; i * FFS_CLUSTER_SECTORS * MSC_SECTOR_SIZE < size; i++)
 		current->clusters[first + i] = (struct ffs_cluster) { current->count, i };
@@ -275,12 +168,8 @@ static bool ffs_export_tree(sieffs_volume_t *vol, uint32_t depth) {
 	return !result && !sieffs_closedir(&dir);
 }
 
-static bool ffs_update_file(sieffs_volume_t *vol, bool exists, uint32_t size) {
-	static uint8_t piece[4096];
+static bool ffs_write_file(sieffs_file_t *target, bool exists, uint32_t size) {
 	static uint8_t original[4096];
-	sieffs_file_t target;
-	if (sieffs_open(vol, relative, SIEFFS_O_RDWR | SIEFFS_O_CREAT, piece, &target))
-		return false;
 	for (uint32_t offset = 0; offset < size;) {
 		UINT chunk = size - offset;
 		if (chunk > sizeof(buffer))
@@ -288,23 +177,30 @@ static bool ffs_update_file(sieffs_volume_t *vol, bool exists, uint32_t size) {
 		UINT received;
 		if (f_read(&file, buffer, chunk, &received) != FR_OK || received != chunk)
 			return false;
-		if (exists && offset + chunk <= target.size) {
-			if (sieffs_read(&target, original, chunk) != (int) chunk)
+		if (exists && offset + chunk <= target->size) {
+			if (sieffs_read(target, original, chunk) != (int) chunk)
 				return false;
 			if (!memcmp(buffer, original, chunk)) {
 				offset += chunk;
 				continue;
 			}
-			if (sieffs_seek(&target, offset, SIEFFS_SEEK_SET) < 0)
+			if (sieffs_seek(target, offset, SIEFFS_SEEK_SET) < 0)
 				return false;
 		}
-		if (sieffs_write(&target, buffer, chunk) != (int) chunk)
+		if (sieffs_write(target, buffer, chunk) != (int) chunk)
 			return false;
 		offset += chunk;
 	}
-	if (size < target.size && sieffs_truncate(&target, size))
+	return size >= target->size || !sieffs_truncate(target, size);
+}
+
+static bool ffs_update_file(sieffs_volume_t *vol, bool exists, uint32_t size) {
+	static uint8_t piece[4096];
+	sieffs_file_t target;
+	if (sieffs_open(vol, relative, SIEFFS_O_RDWR | SIEFFS_O_CREAT, piece, &target))
 		return false;
-	return !sieffs_close(&target);
+	bool is_written = ffs_write_file(&target, exists, size);
+	return !sieffs_close(&target) && is_written;
 }
 
 static bool ffs_prune(sieffs_volume_t *vol, uint32_t depth, bool remove_all) {
@@ -382,7 +278,7 @@ static bool ffs_validate_directory(uint32_t first, uint32_t parent) {
 static bool ffs_same_source(struct ffs_cluster old, const sieffs_file_t *target, uint32_t offset) {
 	if (!old.file || old.offset != offset)
 		return false;
-	const sieffs_file_t *source = &current->files[old.file - 1];
+	const sieffs_file_t *source = &workspace.ffs.handles[current->files[old.file - 1]];
 	return source->vol == target->vol && source->id == target->id;
 }
 
@@ -393,17 +289,20 @@ static bool ffs_plan_file(sieffs_volume_t *vol, bool exists) {
 		return false;
 	if (size && pending->count == FFS_MAX_FILES)
 		return false;
-	sieffs_file_t target = { 0 };
-	if (exists && sieffs_open(vol, relative, SIEFFS_O_RDONLY, NULL, &target))
+	uint16_t handle;
+	if (!ffs_take_handle(&handle))
+		return false;
+	sieffs_file_t *target = &workspace.ffs.handles[handle];
+	if (exists && sieffs_open(vol, relative, SIEFFS_O_RDONLY, NULL, target))
 		return false;
 
-	bool changed = !exists || target.size != size;
+	bool changed = !exists || target->size != size;
 	for (uint32_t i = 0; i * FFS_CLUSTER_SECTORS * MSC_SECTOR_SIZE < size; i++) {
 		uint32_t first = cluster;
 		struct ffs_cluster owner = { pending->count + 1, i };
 		if (!ffs_claim_cluster(&cluster, owner))
 			return false;
-		if (!ffs_same_source(current->clusters[first - 2], &target, i))
+		if (!ffs_same_source(current->clusters[first - 2], target, i))
 			changed = true;
 		uint32_t sector = data_sector + (first - 2) * FFS_CLUSTER_SECTORS;
 		for (uint32_t j = 0; j < FFS_CLUSTER_SECTORS; j++) {
@@ -411,20 +310,25 @@ static bool ffs_plan_file(sieffs_volume_t *vol, bool exists) {
 				changed = true;
 		}
 	}
-	if (size) {
-		if (cluster < FAT16_EOC)
-			return false;
-		workspace.ffs.changed[pending->count] = changed;
-		pending->files[pending->count++] = target;
-	}
-	if (changed && target.size) {
+	if (size && cluster < FAT16_EOC)
+		return false;
+	if (changed && target->size) {
 		for (uint32_t i = 0; i < current->count; i++) {
-			if (current->files[i].vol == vol && current->files[i].id == target.id) {
+			const sieffs_file_t *source = &workspace.ffs.handles[current->files[i]];
+			if (source->vol == vol && source->id == target->id) {
 				workspace.ffs.overwritten[i] = true;
 				break;
 			}
 		}
 	}
+	if (!size || !changed) {
+		workspace.ffs.free_handles[free_handles++] = handle;
+		if (!size)
+			return true;
+		handle = current->files[current->clusters[file.obj.sclust - 2].file - 1];
+	}
+	workspace.ffs.changed[pending->count] = changed;
+	pending->files[pending->count++] = handle;
 	return true;
 }
 
@@ -438,7 +342,7 @@ static bool ffs_preserve_sources(void) {
 		if (!workspace.ffs.directories[i]) {
 			if (!next.file || !workspace.ffs.overwritten[old.file - 1])
 				continue;
-			if (ffs_same_source(old, &pending->files[next.file - 1], next.offset))
+			if (ffs_same_source(old, &workspace.ffs.handles[pending->files[next.file - 1]], next.offset))
 				continue;
 		}
 		uint32_t first = data_sector + i * FFS_CLUSTER_SECTORS;
@@ -469,7 +373,7 @@ static bool ffs_import_file(sieffs_volume_t *vol, bool exists) {
 		return true;
 	if (!ffs_update_file(vol, exists, size))
 		return false;
-	return !sieffs_open(vol, relative, SIEFFS_O_RDONLY, NULL, &pending->files[index]);
+	return !sieffs_open(vol, relative, SIEFFS_O_RDONLY, NULL, &workspace.ffs.handles[pending->files[index]]);
 }
 
 static bool ffs_import_tree(sieffs_volume_t *vol, uint32_t depth, uint32_t parent, bool apply) {
@@ -534,7 +438,7 @@ static bool ffs_validate_roots(void) {
 		if (!(info.fattrib & AM_DIR))
 			return false;
 		uint32_t index = 0;
-		while (index < FFS_VOLUMES && strcmp(info.fname, NAMES[index]))
+		while (index < FFS_VOLUMES && strcmp(info.fname, ffs_volume_names[index]))
 			index++;
 		if (index == FFS_VOLUMES)
 			return false;
@@ -573,7 +477,7 @@ static bool ffs_import(bool apply) {
 		if (!ffs_prune(&workspace.ffs.partitions[i].volume, 0, false))
 			return false;
 	}
-	return ffs_commit_block();
+	return ffs_volume_commit();
 }
 
 static void ffs_publish_map(void) {
@@ -610,6 +514,7 @@ static bool ffs_sync(void) {
 	bool ok = f_mount(&fs, "1:", 1) == FR_OK && fs.fs_type == FS_FAT16 && fs.database == data_sector;
 	if (ok) {
 		memset(pending, 0, sizeof(*pending));
+		ffs_collect_free_handles();
 		memset(workspace.ffs.directories, 0, sizeof(workspace.ffs.directories));
 		memset(workspace.ffs.overwritten, 0, sizeof(workspace.ffs.overwritten));
 		ok = ffs_validate_roots() && ffs_import(false) && ffs_preserve_sources() && ffs_import(true);
@@ -656,36 +561,26 @@ static bool ffs_export(const char *label) {
 
 struct msc_disk ffs_disk_init(sieffs_layout_t layout, flash_program_t program, const char *label) {
 	struct msc_disk disk = { .name = label };
-	program_block = program;
-	staged.size = 0;
 	current = &workspace.ffs.maps[0];
 	pending = &workspace.ffs.maps[1];
 	memset(current, 0, sizeof(*current));
 	free_slots = FFS_CACHE_SECTORS;
 	for (uint32_t i = 0; i < free_slots; i++)
 		workspace.ffs.free_slots[i] = i + 1;
+	ffs_collect_free_handles();
 	data_sector = 0;
 	ffs_sector_count = 0;
 	memset(workspace.ffs.sector_map, 0, sizeof(workspace.ffs.sector_map));
-	if (!ffs_discover(layout))
+	if (!ffs_volume_mount(layout, program))
 		return disk;
+
+	bool is_writable = program != NULL;
 	for (uint32_t i = 0; i < FFS_VOLUMES; i++) {
 		struct ffs_partition *part = &workspace.ffs.partitions[i];
 		if (!part->flash.nblocks)
 			continue;
-		sieffs_config_t config = {
-			.layout = layout,
-			.name = NAMES[i],
-			.chunk_size = i == 2 ? 4096 : 2048,
-			.index = { part->keys, part->values, FFS_SLOTS },
-			.blocks = part->blocks,
-			.scratch = part->scratch,
-			.scratch_size = sizeof(part->scratch),
-		};
-		if (sieffs_mount(&part->volume, &part->flash, &config) || !sieffs_formatted(&part->volume))
-			return disk;
 		if (part->volume.readonly)
-			program_block = NULL;
+			is_writable = false;
 		uint32_t total;
 		sieffs_statvfs(&part->volume, &total, NULL);
 		ffs_sector_count += total / MSC_SECTOR_SIZE;
@@ -699,7 +594,7 @@ struct msc_disk ffs_disk_init(sieffs_layout_t layout, flash_program_t program, c
 	dirty = false;
 	disk.sectors = ffs_sector_count;
 	disk.read = ffs_disk_read;
-	if (program_block) {
+	if (is_writable) {
 		disk.write = ffs_disk_write;
 		disk.sync = ffs_sync;
 	}

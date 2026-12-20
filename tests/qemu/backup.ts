@@ -6,8 +6,8 @@ import { regions } from "./regions.ts";
 
 export async function selectBackup(phone: Recovery, names: string[]) {
 	await phone.waitTitle("Emergency Recovery");
-	await phone.select("Backup to SD card");
-	await phone.waitTitle("Backup to SD card");
+	await phone.open("Backup flash");
+	await phone.waitScreen("Backup flash", "FULLFLASH");
 	for (const name of names)
 		await phone.toggle(name);
 }

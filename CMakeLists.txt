@@ -15,10 +15,12 @@ add_executable(recovery
 	recovery/flash-disk.c
 	${PMB887X_LIB_PATH}/usb-cdc-acm.c
 	recovery/ffs-disk.c
+	recovery/ffs-volume.c
 	${SIEFFS}/src/name_tables.c
 	${SIEFFS}/src/sieffs_api.c
 	${SIEFFS}/src/sieffs_name.c
 	${SIEFFS}/src/sieffs_object.c
+	${SIEFFS}/src/sieffs_sgold.c
 	${SIEFFS}/src/sieffs_store.c
 	recovery/board.c
 	recovery/cache.c
@@ -27,8 +29,10 @@ add_executable(recovery
 	recovery/flashing.c
 	recovery/font.c
 	recovery/fullflash.c
+	recovery/launcher-image.S
 	recovery/lcd.c
 	recovery/main.c
+	recovery/multiboot.c
 	recovery/panels/dcs.c
 	recovery/panels/jbt6k71.c
 	recovery/panels/l2f50333t.c
@@ -37,7 +41,6 @@ add_executable(recovery
 	recovery/pasic.c
 	recovery/patching.c
 	recovery/regions.c
-	recovery/reset.c
 	recovery/rtc.c
 	recovery/sd-dma.c
 	recovery/sprite.c
@@ -45,8 +48,12 @@ add_executable(recovery
 	recovery/ui.c
 	recovery/vkp.c
 	src/boot.c
+	src/bsp-image.c
+	src/elf.c
 	src/keypad.c
+	src/reset.c
 	src/sd.c
+	src/sdram.c
 	src/watchdog.c
 	${PMB887X_LIB_PATH}/../third_party/fatfs/source/ff.c
 	${PMB887X_LIB_PATH}/../third_party/fatfs/source/ffunicode.c
@@ -71,40 +78,82 @@ target_link_options(recovery PRIVATE -pie -Wl,-z,notext -Wl,--no-dynamic-linker)
 target_bsp_setup(recovery BOARD ${EMERGENCY_BOARD} LDSCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/recovery/recovery.ld")
 target_link_libraries(recovery PRIVATE pmb887x)
 set_property(TARGET recovery APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/recovery/recovery.ld")
+add_dependencies(recovery launcher)
+set_source_files_properties(recovery/launcher-image.S PROPERTIES
+	COMPILE_DEFINITIONS "LAUNCHER_BIN=\"${CMAKE_CURRENT_BINARY_DIR}/launcher.bin\""
+	OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/launcher.elf")
 
 set_source_files_properties(
 	src/boot.c
+	src/bsp-image.c
+	src/elf.c
+	src/fat.c
+	src/ffs.c
 	src/keypad.c
 	src/sd-pio.c
 	src/sd.c
-	stub/elf.c
-	stub/fat.c
+	src/sdram.c
+	launcher/main.c
 	stub/loader.c
 	stub/stub.c
 	PROPERTIES COMPILE_OPTIONS -mthumb
 )
 
+add_library(small-sieffs OBJECT
+	${SIEFFS}/src/name_tables.c
+	${SIEFFS}/src/sieffs_api.c
+	${SIEFFS}/src/sieffs_name.c
+	${SIEFFS}/src/sieffs_object.c
+	${SIEFFS}/src/sieffs_sgold.c
+	${SIEFFS}/src/sieffs_store.c
+)
+target_include_directories(small-sieffs PRIVATE "${SIEFFS}/include")
+target_compile_options(small-sieffs PRIVATE -Os -mthumb)
+
 add_executable(emergency-stub
 	src/boot.c
+	src/elf.c
 	src/sd-pio.c
 	src/sd.c
 	src/watchdog.c
-	stub/elf.c
+	src/fat.c
+	src/ffs.c
+	src/sdram.c
 	stub/entry.S
-	stub/fat.c
 	stub/loader.c
 	stub/stub.c
+	$<TARGET_OBJECTS:small-sieffs>
 )
-target_include_directories(emergency-stub PRIVATE "${SHARED_DIR}")
+target_include_directories(emergency-stub PRIVATE "${SHARED_DIR}" "${SIEFFS}/include")
 target_compile_options(emergency-stub PRIVATE -Os -Wall -Wextra -Werror)
 target_bsp_setup(emergency-stub BOARD ${EMERGENCY_BOARD} LDSCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/stub/stub.ld")
 target_link_libraries(emergency-stub PRIVATE pmb887x)
 set_property(TARGET emergency-stub APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/stub/stub.ld")
 
+add_executable(launcher
+	launcher/entry.S
+	launcher/main.c
+	src/bsp-image.c
+	src/elf.c
+	src/fat.c
+	src/ffs.c
+	src/reset.c
+	src/sd-pio.c
+	src/sd.c
+	src/sdram.c
+	src/watchdog.c
+	$<TARGET_OBJECTS:small-sieffs>
+)
+target_include_directories(launcher PRIVATE "${SHARED_DIR}" "${SIEFFS}/include")
+target_compile_options(launcher PRIVATE -Os -Wall -Wextra -Werror)
+target_bsp_setup(launcher BOARD ${EMERGENCY_BOARD} LDSCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.ld")
+target_link_libraries(launcher PRIVATE pmb887x)
+set_property(TARGET launcher APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher.ld")
+
 add_executable(emergency-serial
 	src/boot.c
+	src/elf.c
 	src/watchdog.c
-	stub/elf.c
 	stub/serial-recovery.S
 	stub/serial.c
 )

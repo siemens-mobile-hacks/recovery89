@@ -6,6 +6,7 @@
 #define ELF_MAX_PROGRAM_HEADERS	16
 #define ELF_REL_TYPE_MASK		0xFF
 #define ELF_WORD_ALIGN_MASK		3
+#define ELF_SERVE_STEP			0x10000
 
 enum elf_ident_index {
 	ELF_IDENT_CLASS = 4,
@@ -212,36 +213,69 @@ static bool elf_relocate(const struct elf_program_header *segments, uint32_t cou
 	return true;
 }
 
-bool elf_load(fat_file_t *file, uint32_t base, uint32_t limit, uint32_t *entry) {
+static bool elf_read_headers(
+	const elf_reader_t *reader,
+	struct elf_header *header,
+	struct elf_program_header *segments,
+	uint32_t *start,
+	uint32_t *end
+) {
+	if (!reader->read(reader->context, 0, header, sizeof(*header)) || !elf_is_supported(header))
+		return false;
+	uint32_t size = header->program_header_count * sizeof(segments[0]);
+	if (!reader->read(reader->context, header->program_header_offset, segments, size))
+		return false;
+	return elf_get_load_span(segments, header->program_header_count, start, end);
+}
+
+bool elf_get_span(const elf_reader_t *reader, elf_span_t *span) {
 	struct elf_header header;
-	if (!fat_read(file, 0, &header, sizeof(header)) || !elf_is_supported(&header))
-		return false;
-
 	struct elf_program_header segments[ELF_MAX_PROGRAM_HEADERS];
-	uint32_t count = header.program_header_count;
-	if (!fat_read(file, header.program_header_offset, segments, count * sizeof(segments[0])))
-		return false;
-
 	uint32_t start;
 	uint32_t end;
-	if (!elf_get_load_span(segments, count, &start, &end))
+	if (!elf_read_headers(reader, &header, segments, &start, &end))
+		return false;
+	*span = (elf_span_t) { .start = start, .end = end, .is_relocatable = header.type == ELF_TYPE_DYN };
+	return true;
+}
+
+static bool elf_read_segment(
+	const elf_reader_t *reader,
+	const struct elf_program_header *segment,
+	uint8_t *destination
+) {
+	for (uint32_t offset = 0; offset < segment->file_size; offset += ELF_SERVE_STEP) {
+		uint32_t size = MIN(segment->file_size - offset, ELF_SERVE_STEP);
+		if (!reader->read(reader->context, segment->offset + offset, destination + offset, size))
+			return false;
+		wdt_serve();
+	}
+	for (uint32_t offset = segment->file_size; offset < segment->memory_size; offset += ELF_SERVE_STEP) {
+		memset(destination + offset, 0, MIN(segment->memory_size - offset, ELF_SERVE_STEP));
+		wdt_serve();
+	}
+	return true;
+}
+
+bool elf_load(const elf_reader_t *reader, uint32_t base, uint32_t limit, uint32_t *entry) {
+	struct elf_header header;
+	struct elf_program_header segments[ELF_MAX_PROGRAM_HEADERS];
+	uint32_t start;
+	uint32_t end;
+	if (!elf_read_headers(reader, &header, segments, &start, &end))
 		return false;
 	uint32_t bias = header.type == ELF_TYPE_DYN ? base - start : 0;
 	struct elf_image image = { .bias = bias, .start = start + bias, .end = end + bias };
 	if (image.start < base || image.end > limit || image.end < image.start)
 		return false;
 
+	uint32_t count = header.program_header_count;
 	for (uint32_t i = 0; i < count; i++) {
 		const struct elf_program_header *segment = &segments[i];
 		if (segment->type != ELF_SEGMENT_LOAD)
 			continue;
-		uint8_t *destination = (uint8_t *) (segment->virtual_address + bias);
-		if (!fat_read(file, segment->offset, destination, segment->file_size))
+		if (!elf_read_segment(reader, segment, (uint8_t *) (segment->virtual_address + bias)))
 			return false;
-		for (uint32_t offset = segment->file_size; offset < segment->memory_size; offset += 0x10000) {
-			memset(destination + offset, 0, MIN(segment->memory_size - offset, 0x10000));
-			wdt_serve();
-		}
 	}
 
 	if (header.type == ELF_TYPE_DYN && !elf_relocate(segments, count, &image))

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Recovery } from "./Recovery.ts";
+import { FFS_RECOVERY, RECOVERY, type Recovery } from "./Recovery.ts";
 import { DUMPS, image, model, scenario } from "./fixture.ts";
-import { BLOCK } from "./regions.ts";
+import { BLOCK, regions } from "./regions.ts";
 import type { Card } from "./card.ts";
 import { verifyBackups } from "./backup.ts";
 
@@ -134,6 +134,79 @@ scenario("sdxc-exfat", () => ({
 	await verifyBackups(phone, ["EELITE"], "exfat");
 });
 
+scenario("ffs-region", () => {
+	const areas = regions(readFileSync(image));
+	const eelite = Buffer.from(areas.get("EELITE")!);
+	eelite.write("FFS-RESTORE-OK!!", 0x100);
+	return { card: false, ffs: {
+		[FFS_RECOVERY]: readFileSync(RECOVERY),
+		["/" + model + "_EELITE_20260101_000000.bin"]: eelite,
+		["/" + model + "_FFS_1_20260101_000000.bin"]: Buffer.from(areas.get("FFS_1")!),
+	} };
+}, async phone => {
+	await phone.select("Restore flash");
+	await phone.waitTitle("/", 60);
+	await phone.select(model + "_FFS_1_", true);
+	await phone.waitText("Region file for FFS_1", 40);
+	await phone.press("Start");
+	const refused = await phone.waitTitle("Phone memory", 40);
+	assert(refused.contains("overwrite"));
+	await phone.press("Mark");
+
+	await phone.waitTitle("Emergency Recovery");
+	await phone.select("Restore flash");
+	await phone.waitTitle("/", 60);
+	await phone.select(model + "_EELITE_", true);
+	await phone.waitText("Region file for EELITE", 40);
+	await phone.press("Start");
+	await phone.waitText("Do not remove the battery", 60);
+	await phone.press("Start");
+	await done(phone);
+	assert.equal((await phone.memory(0xa0040100, 16)).toString(), "FFS-RESTORE-OK!!");
+});
+
+scenario("address", () => ({ card: { files: { "patch.bin": addressData() } } }), async phone => {
+	const original = readFileSync(phone.flash);
+	await browser(phone);
+	await phone.select("patch.bin");
+	const targets = await phone.waitTitle("Write to", 60);
+	assert(targets.selected("FIRMWARE", true));
+	await phone.select("EELITE", true);
+	await phone.waitScreen("patch.bin", "Address for 100 bytes:", 60);
+	await phone.press("Start");
+	await phone.waitText("Writes A0040000-A0040063,");
+	await phone.press("Back");
+	await phone.waitScreen("patch.bin", "Address for 100 bytes:");
+	await clearField(phone);
+	await phone.press("Back");
+	await phone.waitTitle("Write to");
+	await phone.select("EELITE", true);
+	await phone.waitScreen("patch.bin", "Address for 100 bytes:");
+	await clearField(phone);
+	await phone.typeHex("A0040019");
+	await phone.press("Back");
+	await phone.typeHex("0");
+	await phone.press("Start");
+	await phone.waitText("Writes A0040010-A0040073,");
+	await phone.press("Start");
+	await confirm(phone, "patch.bin");
+	await done(phone);
+	const flash = await phone.memory(0xa0040000, 0x100);
+	const expected = Buffer.from(original.subarray(0x40000, 0x40100));
+	addressData().copy(expected, 0x10);
+	assert(flash.equals(expected));
+});
+
+async function clearField(phone: Recovery) {
+	for (let i = 0; i < 8; i++)
+		await phone.press("Back", 100);
+	await phone.wait("empty address", screen => screen.softkey("Back"));
+}
+
+function addressData() {
+	return Buffer.from(Array.from({ length: 100 }, (_, i) => (i * 7 + 1) & 255));
+}
+
 function modified() {
 	const bytes = readFileSync(image);
 	for (const offset of [first, 0x2000000, 0x2041234, 0x3a00010])
@@ -143,7 +216,7 @@ function modified() {
 
 async function browser(phone: Recovery) {
 	await phone.waitTitle("Emergency Recovery");
-	await phone.select("Restore from SD card");
+	await phone.open("Restore flash");
 	return phone.waitTitle("/", 40);
 }
 

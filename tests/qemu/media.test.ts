@@ -15,7 +15,7 @@ scenario("exfat-small-cluster", () => ({ card: { sizeMiB: 256, format: "exfat", 
 scenario("mmc", () => ({
 	card: { sizeMiB: 512, format: 32, files: { "el71.bin": image } }, args: ["--sdcard-type", "mmc"],
 }), async phone => {
-	await phone.select("Restore from SD card");
+	await phone.open("Restore flash");
 	await phone.waitScreen("/", "el71.bin");
 	await phone.press("Back");
 	await verifyBackups(phone, ["EELITE"], 32);

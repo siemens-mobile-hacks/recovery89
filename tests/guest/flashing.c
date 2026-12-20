@@ -39,10 +39,7 @@ static void test_restore(void) {
 	assert(storage_write(&file, image, size));
 	assert(storage_reopen_read(&file));
 
-	flashing_range_t range = { .flash_offset = IMAGE_OFFSET, .size = size - 1 };
-	assert(flashing_write(&file, &range, 1, progress).outcome == FLASHING_FAILED);
-	test_check("unaligned end rejected before erase", !memcmp(flash, original, size));
-	range.size = size;
+	flashing_range_t range = { .flash_offset = IMAGE_OFFSET, .size = size };
 	cancel_at = first.size;
 	flashing_result_t result = flashing_write(&file, &range, 1, progress);
 	assert(result.outcome == FLASHING_CANCELLED && result.flash.address == first.address + first.size);
@@ -64,6 +61,34 @@ static void test_restore(void) {
 	assert(storage_close(&file));
 }
 
+static void test_restore_inside_blocks(void) {
+	uint32_t size = first.size * 2;
+	const uint8_t *flash = (const uint8_t *) first.address;
+	static uint8_t before[2 * FLASH_MAX_BLOCK_SIZE];
+	static uint8_t inner[2 * FLASH_MAX_BLOCK_SIZE];
+	memcpy(before, flash, size);
+	memset(inner, 0x5a, size);
+	storage_file_t file;
+	assert(storage_create("backup", "inner.bin", &file));
+	assert(storage_write(&file, inner, size));
+	assert(storage_reopen_read(&file));
+
+	flashing_range_t inside = { .flash_offset = IMAGE_OFFSET + 16, .file_offset = 16, .size = size - 32 };
+	assert(flashing_write(&file, &inside, 1, progress).outcome == FLASHING_DONE);
+	test_check("a range across a block boundary keeps the other bytes of its blocks",
+		!memcmp(flash, before, 16) && !memcmp(flash + 16, inner + 16, size - 32)
+		&& !memcmp(flash + size - 16, before + size - 16, 16));
+	fullflash_reader_t reader = { .read = read_file, .context = &file, .size = size };
+	test_check("MD5 of a range inside blocks covers only the range",
+		flashing_verify_md5(&reader, 16, &inside, progress) == FLASHING_DONE);
+	assert(storage_close(&file));
+
+	flash_block_t second;
+	assert(flash_get_block(FLASH_SPACE_MAIN, first.address + first.size, &second));
+	assert(flash_block_write(&first, before).status == FLASH_STATUS_DONE);
+	assert(flash_block_write(&second, before + first.size).status == FLASH_STATUS_DONE);
+}
+
 static void change_flash_before_verify(void) {
 	image[0] = 0x23;
 	assert(flash_block_write(&first, image).status == FLASH_STATUS_DONE);
@@ -78,7 +103,7 @@ static void test_patch(void) {
 	assert(storage_create("patches", "test.vkp", &file));
 	assert(storage_write(&file, text, length) && storage_reopen_read(&file));
 	vkp_reader_t reader = { .read = read_file, .context = &file, .length = length };
-	vkp_patch_t *patch = &workspace.patch;
+	vkp_patch_t *patch = &workspace.ffs.patch;
 	assert(vkp_parse(&reader, patch) && storage_close(&file));
 
 	cancel_at = first.size;
@@ -103,7 +128,7 @@ static void test_patch_limits(void) {
 	assert(storage_create("patches", "large.vkp", &file));
 	assert(storage_write(&file, text, sizeof(text)) && storage_reopen_read(&file));
 	vkp_reader_t reader = { .read = read_file, .context = &file, .length = VKP_MAX_WRITES * length };
-	vkp_patch_t *patch = &workspace.patch;
+	vkp_patch_t *patch = &workspace.ffs.patch;
 	assert(vkp_parse(&reader, patch) && patch->count == VKP_MAX_WRITES);
 	reader.length += length;
 	assert(!vkp_parse(&reader, patch) && patch->error == VKP_ERROR_TOO_BIG);
@@ -113,7 +138,7 @@ static void test_patch_limits(void) {
 
 void run_tests(void) {
 	assert(test_is_qemu());
-	assert(sd_init() == SD_STATUS_OK && storage_mount());
+	assert(sd_init() == SD_STATUS_OK && storage_mount(STORAGE_DRIVE_CARD, true));
 	char label[STORAGE_NAME_MAX];
 	assert(f_getlabel("", label, NULL) == FR_OK && !strcmp(label, "RECOVERY"));
 	const flash_chip_t *chip = flashing_mount();
@@ -122,6 +147,7 @@ void run_tests(void) {
 	assert(flash_get_block(FLASH_SPACE_MAIN, first.address + first.size, &second));
 	assert(first.size == second.size && first.size <= FLASH_MAX_BLOCK_SIZE);
 	test_restore();
+	test_restore_inside_blocks();
 	test_patch();
 	test_patch_limits();
 }

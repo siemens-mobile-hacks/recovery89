@@ -53,7 +53,7 @@ scenario("vkp-apply-revert", () => ({
 }), async phone => {
 	const original = readFileSync(phone.flash);
 	const { writes } = makePatch(original);
-	await phone.select("Apply patch (VKP)");
+	await phone.open("Apply patch (VKP)");
 	await phone.waitTitle("/");
 	await phone.select("patches/");
 	await phone.waitTitle("/patches");
@@ -81,9 +81,29 @@ scenario("vkp-apply-revert", () => ({
 	assert(readFileSync(phone.flash).equals(original), "Revert must preserve only the non-undoable write");
 });
 
+scenario("vkp-ffs", () => ({ ffs: { "/test.vkp": makePatch(readFileSync(image)).text } }), async phone => {
+	const original = readFileSync(phone.flash);
+	const { writes } = makePatch(original);
+	await phone.waitTitle("Emergency Recovery");
+	await phone.open("Apply patch (VKP)", "Phone memory");
+	await phone.waitTitle("/", 60);
+	await phone.select("test.vkp");
+	const summary = await phone.waitText("The patch", 60);
+	assert(summary.contains("can be applied"));
+	await confirm(phone);
+	await phone.waitScreen("Apply patch", "MD5 verified.", 120);
+	const applied = Buffer.from(original);
+	for (const [offset, bytes] of writes)
+		bytes.copy(applied, offset);
+	for (const [offset, bytes] of writes) {
+		const actual = await phone.memory(0xa0000000 + offset, bytes.length);
+		assert(actual.equals(applied.subarray(offset, offset + bytes.length)), hex(offset));
+	}
+});
+
 async function openPatch(phone: Recovery, name: string) {
 	await phone.waitTitle("Emergency Recovery");
-	await phone.select("Apply patch (VKP)");
+	await phone.open("Apply patch (VKP)");
 	await phone.waitTitle("/");
 	if (name.startsWith("patches/")) {
 		await phone.select("patches/");

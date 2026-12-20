@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Recovery } from "./Recovery.ts";
+import { readFileSync } from "node:fs";
+import { FFS_RECOVERY, RECOVERY, type Recovery } from "./Recovery.ts";
 import { model, scenario } from "./fixture.ts";
 
 const boards: Record<string, [string, string, number, string]> = {
 	EL71: ["28", "JBT6K71", 2, "10088896"],
 	E71: ["2D", "JBT6K71", 4, ""],
+	S68: ["24", "EPSON L2F50333T", 2, "12345678"],
 };
 
 scenario("normal-boot", () => ({ online: true, card: false }), async phone => {
@@ -18,6 +20,10 @@ scenario("info-otp", () => ({ args: ["--siemens-imei", "490154203237518"] }), ph
 scenario("no-card", () => ({ card: false }), firmware);
 scenario("no-recovery", () => ({ card: { recovery: "missing" } }), firmware);
 scenario("broken-recovery", () => ({ card: { recovery: "broken" } }), firmware);
+scenario("ffs-recovery", () => ({ card: { recovery: "missing" }, ffs: { [FFS_RECOVERY]: readFileSync(RECOVERY) } }),
+	async phone => {
+		await phone.waitTitle("Emergency Recovery");
+	});
 // Without firmware the bootcore idles in RAM and stops serving the PMIC watchdog, which powers the phone off.
 scenario("no-firmware-no-card", () => ({ online: true, noFirmware: true, card: false, args: ["--trace-log", "PMIC"] }),
 	async phone => {
@@ -54,16 +60,30 @@ async function info(phone: Recovery, override: boolean) {
 	const menu = await phone.screen();
 	assert(menu.status(model) && menu.status(new Date().toISOString().slice(0, 10)), "Status bar");
 	await phone.softkeys("Select", "OK", "Back");
-	for (const item of ["Reboot system now", "Restore from SD card", "Backup to SD card", "Phone info", "Power off",
-		"Mount Fullflash via USB", "Mount SD & FFS via USB", "Start V-Klay via USB"])
-		assert(menu.contains(item), item);
+	if (model == "S68")
+		assert.deepEqual([menu.width, menu.height], [132, 176]);
+	const items = new Set(["Reboot system now", "Restore flash", "Backup flash", "Apply patch (VKP)", "Run ELF",
+		"Phone info", "Power off", "Mount Fullflash via USB", "Mount SD & FFS via USB", "Start V-Klay via USB"]);
+	let presses = 0;
+	for (let screen = menu; items.size && presses < items.size + 10; presses++) {
+		for (const item of items) {
+			if (screen.contains(item))
+				items.delete(item);
+		}
+		await phone.press("Down", 200);
+		screen = await phone.screen();
+	}
+	assert.deepEqual([...items], [], "Menu items missing");
+	for (; presses > 0; presses--)
+		await phone.press("Up", 200);
 
 	await phone.select("Phone info");
 	let screen = await phone.waitTitle("Phone info", 60);
 	await phone.shot("info");
 	const [hwid, panel, family, skey] = boards[model]!;
 	const missing = new Map(Object.entries({
-		Board: model + " (HWID " + hwid + ")", LCD: panel, PMIC: "family " + family, Flash: "CS0, 0020:8819,",
+		Board: model + " (HWID " + hwid + ")", LCD: panel, PMIC: "family " + family, RAM: "16 MB",
+		Flash: "CS0, 0020:8819,",
 		Model: model, IMEI: override ? "490154203237518" : phone.imei, SKEY: override ? "" : skey,
 		HASH: "", BKEY: "", Boot: "bootcore 3.0,", ESN: esn(phone.log()),
 	}));

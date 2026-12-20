@@ -30,9 +30,17 @@ void ui_set_status(const char *left, const char *right);
 enum keypad_key ui_wait_key(void);
 bool ui_is_cancel_pressed(void);
 uint32_t ui_menu(const char *title, const char *const *items, uint32_t count, uint32_t selected);
+uint32_t ui_menu_countdown(
+	const char *title,
+	const char *const *items,
+	uint32_t count,
+	uint32_t selected,
+	uint32_t countdown_s
+);
 bool ui_checklist(const char *title, const char *const *items, bool *checked, uint32_t count);
 bool ui_confirm(const char *title, const char *const *lines, uint32_t count, const char *action);
 enum ui_choice ui_choose(const char *title, const char *const *lines, uint32_t count, const char *left, const char *ok);
+bool ui_edit_hex(const char *title, const char *const *lines, uint32_t count, char *text, uint32_t size);
 void ui_activity_update(const char *const *lines, uint32_t count);
 void ui_activity_start(const char *title, const ui_softkeys_t *softkeys, const char *const *lines, uint32_t count);
 void ui_show_text(const char *title, const char *const *lines, uint32_t count);

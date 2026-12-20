@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - CMakeLists.txt
+  workflow_dispatch:
+
+concurrency:
+  group: release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Check release state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^project(recovery89 VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+          if [ -z "$VERSION" ]; then
+            echo "No version in CMakeLists.txt" >&2
+            exit 1
+          fi
+
+          TAG="v$VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "needs_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: carlosperate/arm-none-eabi-gcc-action@v1
+        if: steps.state.outputs.needs_release == 'true'
+        with:
+          release: 14.2.Rel1
+
+      - name: Install elf2vkp
+        if: steps.state.outputs.needs_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/elf2vkp"
+          gh release download v1.1.7 -R siemens-mobile-hacks/elf2vkp -p elf2vkp.tar.gz -O - | tar -xz -C "$RUNNER_TEMP/elf2vkp"
+          echo "$RUNNER_TEMP/elf2vkp" >> "$GITHUB_PATH"
+
+      - name: Build
+        if: steps.state.outputs.needs_release == 'true'
+        run: ./build.sh
+
+      - name: Generate release notes
+        if: steps.state.outputs.needs_release == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.state.outputs.tag }}
+        run: |
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2> /dev/null || true)
+
+          {
+            echo "## Changes"
+            echo
+            if [ -n "$PREVIOUS_TAG" ]; then
+              git log --no-merges --pretty='- %s (%h)' "${PREVIOUS_TAG}..${GITHUB_SHA}"
+              echo
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREVIOUS_TAG}...${RELEASE_TAG}"
+            else
+              git log --no-merges --pretty='- %s (%h)' "$GITHUB_SHA"
+            fi
+          } > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create GitHub release
+        if: steps.state.outputs.needs_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.state.outputs.tag }}
+        run: >
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG"
+          --notes-file "$RUNNER_TEMP/release-notes.md"
+          build/recovery.elf build/emergency_menu.vkp

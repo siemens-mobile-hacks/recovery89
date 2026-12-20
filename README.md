@@ -142,9 +142,17 @@ Eject both before disconnecting.
 
 ## Installation
 
-1. Copy `build/recovery.elf` to `/boot/recovery.elf` on a FAT16, FAT32 or exFAT memory card, or to `0:\System\boot\recovery.elf` in the phone memory. The S68 has no card slot and needs the phone memory.
-2. Back up the phone’s flash, then apply the bootcore patch `build/emergency_menu.vkp`. Stop if the flasher reports a conflict.
-3. With the phone off, hold `*`, then press the red power key.
+1. Download `recovery.elf` and `emergency_menu.vkp` from the [latest release](https://github.com/siemens-mobile-hacks/recovery89/releases/latest).
+2. Copy `recovery.elf` to `/boot/recovery.elf` on a FAT16, FAT32 or exFAT memory card, or to `0:\System\boot\recovery.elf` in the phone memory. The S68 has no card slot and needs the phone memory.
+3. Back up the phone’s flash, then apply the bootcore patch `emergency_menu.vkp`. Stop if the flasher reports a conflict.
+4. With the phone off, hold `*`, then press the red power key.
 
 Recovery89 starts from the memory card when the card has it, otherwise from the phone memory.
 To update Recovery89, replace `recovery.elf`. You only need to install the patch once.
+
+## Releases
+
+1. Raise `VERSION` in `project()` in `CMakeLists.txt` and push it to `master`.
+2. The [Release](.github/workflows/release.yml) workflow builds the project and publishes `recovery.elf` and `emergency_menu.vkp` as release `vX.Y.Z`.
+
+The workflow does nothing when the release of that version exists.

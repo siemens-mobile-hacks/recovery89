@@ -94,6 +94,7 @@ set_source_files_properties(
 	src/sd.c
 	src/sdram.c
 	launcher/main.c
+	stub/flash-windows.c
 	stub/loader.c
 	stub/stub.c
 	PROPERTIES COMPILE_OPTIONS -mthumb
@@ -120,6 +121,10 @@ add_executable(emergency-stub
 	src/ffs.c
 	src/sdram.c
 	stub/entry.S
+	stub/flash-windows.c
+	${PMB887X_LIB_PATH}/common/flash/flash-amd.c
+	${PMB887X_LIB_PATH}/common/flash/flash-intel.c
+	${PMB887X_LIB_PATH}/common/flash/flash.c
 	stub/loader.c
 	stub/stub.c
 	$<TARGET_OBJECTS:small-sieffs>

@@ -8,13 +8,15 @@ MEMORY {
 SECTIONS {
 	.text : {
 		KEEP(*(.stub.entry))
-		*(.text*)
-		*(.rodata*)
+		*(EXCLUDE_FILE(*flash-windows.c.obj *common/flash/*.c.obj) .text*)
+		*(EXCLUDE_FILE(*flash-windows.c.obj *common/flash/*.c.obj) .rodata*)
 		. = ALIGN(4);
 	} >flash
 
 	.data : {
 		_stub_data_start = .;
+		*flash-windows.c.obj(.text* .rodata*)
+		*common/flash/*.c.obj(.text* .rodata*)
 		*(.data*)
 		. = ALIGN(4);
 		_stub_data_end = .;

@@ -9,9 +9,10 @@ const start = 0x500000;
 
 scenario("vkp", () => ({}), async phone => {
 	const expected = readFileSync(image);
-	expected.writeUInt32LE(0xeb0063f7, 0x101c); // bl 0xA001A000
+	expected.writeUInt32LE(0xeb0063f7, 0x101c); // x85bc: bl 0xA001A000
+	expected.writeUInt32LE(0xeb0067dc, 0x88); // x75bc: bl 0xA001A000
 	expected.set(readFileSync(STUB), 0x1a000);
-	assert(readFileSync(phone.flash).equals(expected), "The VKP must change only the hook and the loader");
+	assert(readFileSync(phone.flash).equals(expected), "The VKP must change only the hooks and the loader");
 	assert((await phone.memory(0xa000101c, 4)).equals(expected.subarray(0x101c, 0x1020)));
 }, true);
 

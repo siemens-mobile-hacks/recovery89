@@ -22,6 +22,7 @@ add_executable(recovery
 	${SIEFFS}/src/sieffs_object.c
 	${SIEFFS}/src/sieffs_sgold.c
 	${SIEFFS}/src/sieffs_store.c
+	recovery/backlight.c
 	recovery/board.c
 	recovery/cache.c
 	recovery/dif.c

@@ -98,12 +98,16 @@ default = Linux
 elf = /boot/linux.elf
 ```
 
-Keys before the first section set up the menu:
+Keys before the first section set up the menu and the display:
 
 | Key | Meaning | Default |
 |---|---|---|
 | `timeout` | Seconds before the default item starts; `0` waits for a key. Up to 3600. | `5` |
 | `default` | Name of the section that is selected and started when the time runs out. | first section |
+| `backlight_timeout` | Seconds without a key press before the backlight goes off; `0` keeps it on. Up to 3600. | `30` |
+
+A `boot.ini` with only these keys and no section sets them without showing the boot menu.
+With the backlight off, the first key press only turns it back on.
 
 In the boot menu:
 
@@ -118,7 +122,7 @@ Recovery89 reads both files, in this order:
 | phone memory | `/System/boot/boot.ini` |
 
 A path in `boot.ini` is relative to its own drive.
-When both files set `timeout` or `default`, the phone memory value wins.
+When both files set the same key, the phone memory value wins.
 
 ## Start V-Klay via USB
 

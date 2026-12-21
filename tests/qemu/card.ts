@@ -7,6 +7,7 @@ const PARTITION = "/dev/sda1";
 const PARTITION_START = "2048";
 const MBR_TYPES = { 16: "6", 32: "c", exfat: "7" };
 const env = { ...process.env, MTOOLS_SKIP_CHECK: "1" };
+export const BACKLIGHT_ALWAYS_ON = "backlight_timeout = 0\n";
 
 export type Card = {
 	sizeMiB?: number;
@@ -39,6 +40,10 @@ export function createCard(path: string, options: Card) {
 	}
 	if (recovery)
 		sources["boot/recovery.elf"] = recovery;
+	if (!("boot/boot.ini" in sources)) {
+		sources["boot/boot.ini"] = join(dirname(path), "boot.ini");
+		writeFileSync(sources["boot/boot.ini"], BACKLIGHT_ALWAYS_ON);
+	}
 
 	writeFileSync(path, "", { flag: "wx" });
 	truncateSync(path, size);

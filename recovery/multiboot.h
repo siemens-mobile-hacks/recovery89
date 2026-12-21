@@ -24,6 +24,7 @@ struct multiboot_menu_t {
 	multiboot_entry_t entries[MULTIBOOT_MAX_ENTRIES];
 	uint32_t count;
 	uint32_t timeout_s;
+	uint32_t backlight_timeout_s;
 	char default_name[MULTIBOOT_NAME_MAX];
 };
 

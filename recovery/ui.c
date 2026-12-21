@@ -3,6 +3,7 @@
 #include <pmb887x.h>
 #include <string.h>
 
+#include "backlight.h"
 #include "font.h"
 #include "lcd.h"
 #include "sprite.h"
@@ -364,6 +365,7 @@ static void ui_draw_wrapped(uint32_t first, uint32_t total) {
 }
 
 static uint32_t ui_read_keys(void) {
+	backlight_poll();
 	uint32_t keys = keypad_scan();
 	while (true) {
 		stopwatch_msleep_wd(UI_SCAN_PERIOD_MS);
@@ -389,14 +391,19 @@ static bool ui_poll_key(uint32_t timeout_ms, enum keypad_key *key) {
 		ui_held_keys = keys;
 
 		if (pressed != 0) {
-			*key = __builtin_ctz(pressed);
-			repeat_key = *key;
+			repeat_key = __builtin_ctz(pressed);
+			if (backlight_wake()) {
+				repeat_deadline = UINT64_MAX;
+				continue;
+			}
+			*key = repeat_key;
 			repeat_deadline = stopwatch_get() + UI_REPEAT_DELAY_MS * NS_PER_MS;
 			return true;
 		}
 
 		bool is_repeating = ui_is_repeatable(repeat_key) && (keys & keypad_mask(repeat_key)) != 0;
 		if (is_repeating && stopwatch_get() >= repeat_deadline) {
+			backlight_wake();
 			repeat_deadline = stopwatch_get() + UI_REPEAT_PERIOD_MS * NS_PER_MS;
 			*key = repeat_key;
 			return true;
@@ -412,9 +419,12 @@ enum keypad_key ui_wait_key(void) {
 }
 
 bool ui_is_cancel_pressed(void) {
+	backlight_poll();
 	uint32_t keys = keypad_scan();
 	uint32_t pressed = keys & ~ui_held_keys;
 	ui_held_keys = keys;
+	if (pressed == 0 || backlight_wake())
+		return false;
 	return (pressed & keypad_mask(KEYPAD_KEY_SOFT_RIGHT)) != 0;
 }
 

@@ -22,7 +22,7 @@ static bool multiboot_is_key(const char *start, const char *end, const char *key
 	return (size_t) (end - start) == length && strncasecmp(start, key, length) == 0;
 }
 
-static void multiboot_set_timeout(multiboot_menu_t *menu, const char *start, const char *end) {
+static void multiboot_set_seconds(uint32_t *result, const char *start, const char *end) {
 	if (start == end)
 		return;
 	uint32_t seconds = 0;
@@ -33,7 +33,7 @@ static void multiboot_set_timeout(multiboot_menu_t *menu, const char *start, con
 		if (seconds > MULTIBOOT_MAX_TIMEOUT_S)
 			return;
 	}
-	menu->timeout_s = seconds;
+	*result = seconds;
 }
 
 static void multiboot_set_option(
@@ -46,7 +46,9 @@ static void multiboot_set_option(
 	if (multiboot_is_key(key, key_end, "default")) {
 		snprintf(menu->default_name, sizeof(menu->default_name), "%.*s", (int) (value_end - value), value);
 	} else if (multiboot_is_key(key, key_end, "timeout")) {
-		multiboot_set_timeout(menu, value, value_end);
+		multiboot_set_seconds(&menu->timeout_s, value, value_end);
+	} else if (multiboot_is_key(key, key_end, "backlight_timeout")) {
+		multiboot_set_seconds(&menu->backlight_timeout_s, value, value_end);
 	}
 }
 

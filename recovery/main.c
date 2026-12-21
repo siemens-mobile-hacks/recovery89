@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "backlight.h"
 #include "board.h"
 #include "boot.h"
 #include "cache.h"
@@ -39,7 +40,6 @@
 #define EMERGENCY_PARENT_DIR	".."
 #define EMERGENCY_MAX_LINES		16
 #define EMERGENCY_POWER_OFF_MS	1000
-#define EMERGENCY_BACKLIGHT		10
 #define EMERGENCY_PHASE4_SETTLE_MS	1
 #define EMERGENCY_PHASE4_CONFIG		0x11
 #define EMERGENCY_MAX_HEX_BYTES	16
@@ -99,7 +99,10 @@ static region_t emergency_regions[REGION_MAX_COUNT];
 static uint32_t emergency_region_count;
 static region_t emergency_image_regions[REGION_MAX_COUNT];
 static uint32_t emergency_image_region_count;
-static multiboot_menu_t emergency_boot_menu = { .timeout_s = MULTIBOOT_DEFAULT_TIMEOUT_S };
+static multiboot_menu_t emergency_boot_menu = {
+	.timeout_s = MULTIBOOT_DEFAULT_TIMEOUT_S,
+	.backlight_timeout_s = BACKLIGHT_DEFAULT_TIMEOUT_S,
+};
 
 _Static_assert(STORAGE_PATH_MAX + 1 <= LAUNCHER_PATH_MAX,
 	"A storage path and its FFS slash fit into a launcher request");
@@ -1355,13 +1358,14 @@ int main(void) {
 	if (!lcd_init(emergency_hwid))
 		emergency_reboot();
 	if (emergency_has_pasic)
-		pasic_set_backlight(&emergency_pasic, EMERGENCY_BACKLIGHT);
+		backlight_start(&emergency_pasic);
 	keypad_configure();
 	ui_init();
 
 	ui_show_spinner();
 	emergency_read_boot_ini(STORAGE_DRIVE_CARD, MULTIBOOT_CARD_INI);
 	emergency_read_boot_ini(STORAGE_DRIVE_FFS, MULTIBOOT_FFS_INI);
+	backlight_set_timeout(emergency_boot_menu.backlight_timeout_s);
 	if (emergency_boot_menu.count != 0)
 		emergency_show_boot_menu();
 

@@ -10,7 +10,7 @@ import { vkpParse } from "@sie-js/vkp";
 import { inject } from "vitest";
 import type { UsbIpClient } from "pmb887x-bsp-host/src/UsbIpClient.ts";
 import { Screen } from "./Screen.ts";
-import { createCard, type Card } from "./card.ts";
+import { BACKLIGHT_ALWAYS_ON, createCard, type Card } from "./card.ts";
 import { SerialPort } from "./serial.ts";
 import { writeFfsFiles, type FfsFiles } from "./ffs.ts";
 
@@ -24,6 +24,7 @@ export const ROOT = resolve(import.meta.dirname, "../..");
 export const STUB = join(ROOT, "build/emergency-stub.bin");
 export const RECOVERY = join(ROOT, "build/recovery.elf");
 export const FFS_RECOVERY = "/System/boot/recovery.elf";
+export const FFS_BOOT_INI = "/System/boot/boot.ini";
 const repo = inject("emuDir") ?? resolve(ROOT, "../pmb887x-emu");
 const keys = { Start: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2",
 	"0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9" };
@@ -120,7 +121,9 @@ export class Recovery {
 	async #start(image: string, boot: Boot) {
 		const hasCardSlot = this.model != "S68";
 		const card = hasCardSlot ? boot.card : false;
-		const ffs = hasCardSlot ? boot.ffs ?? {} : { [FFS_RECOVERY]: readFileSync(RECOVERY), ...boot.ffs };
+		const ffs = hasCardSlot ? boot.ffs ?? {} : {
+			[FFS_RECOVERY]: readFileSync(RECOVERY), [FFS_BOOT_INI]: Buffer.from(BACKLIGHT_ALWAYS_ON), ...boot.ffs,
+		};
 		this.imei = prepareFlash(image, this.flash, boot);
 		if (Object.keys(ffs).length)
 			writeFfsFiles(this.flash, this.work, ffs);

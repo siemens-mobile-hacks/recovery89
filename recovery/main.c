@@ -137,11 +137,11 @@ static void emergency_update_header(void) {
 }
 
 static bool emergency_read_phone(__attribute__((unused)) void *_context, uint32_t offset, void *buffer, uint32_t size) {
-	const flash_chip_t *chip = flashing_mount();
-	if (!chip || offset > chip->size || size > chip->size - offset)
+	const flashing_flash_t *flash = flashing_mount();
+	if (!flash || offset > flash->size || size > flash->size - offset)
 		return false;
 	ui_animate_spinner();
-	memcpy(buffer, (const void *) (chip->address + offset), size);
+	memcpy(buffer, (const void *) (flash->address + offset), size);
 	return true;
 }
 
@@ -151,8 +151,8 @@ static bool emergency_read_file(void *context, uint32_t offset, void *buffer, ui
 }
 
 static void emergency_read_phone_info(bool with_keys, fullflash_info_t *info) {
-	const flash_chip_t *chip = flashing_mount();
-	fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip ? chip->size : 0 };
+	const flashing_flash_t *flash = flashing_mount();
+	fullflash_reader_t reader = { .read = emergency_read_phone, .size = flash ? flash->size : 0 };
 	fullflash_read_info(&reader, with_keys, info);
 
 	uint8_t otp[FULLFLASH_OTP_IMEI_SIZE];
@@ -236,7 +236,7 @@ static void emergency_add_card_info(emergency_lines_t *lines) {
 
 static void emergency_show_info(void) {
 	emergency_lines_t lines = { .count = 0 };
-	const flash_chip_t *chip = flashing_mount();
+	const flashing_flash_t *flash = flashing_mount();
 	fullflash_info_t info;
 
 	ui_show_spinner();
@@ -250,11 +250,11 @@ static void emergency_show_info(void) {
 	}
 	emergency_add_line(&lines, "RAM\t%lu MB", sdram_get_size() >> 20);
 	for (uint32_t i = 0; i < flash_get_chip_count(); i++) {
-		const flash_chip_t *flash = flash_get_chip(i);
-		emergency_add_line(&lines, "Flash\tCS%u, %04X:%04X, %lu MB", flash->cs, flash->vid, flash->pid[0],
-			flash->size >> 20);
+		const flash_chip_t *chip = flash_get_chip(i);
+		emergency_add_line(&lines, "Flash\tCS%u, %04X:%04X, %lu MB", chip->cs, chip->vid, chip->pid[0],
+			chip->size >> 20);
 	}
-	if (!chip)
+	if (!flash)
 		emergency_add_line(&lines, "Flash\tnot found");
 	emergency_add_card_info(&lines);
 	emergency_add_line(&lines, "Model\t%s", info.model[0] != 0 ? info.model : "-");
@@ -339,17 +339,17 @@ static bool emergency_open_storage(const char *title, bool is_writable) {
 	return false;
 }
 
-static const flash_chip_t *emergency_prepare_storage(const char *title, bool is_writable) {
-	const flash_chip_t *chip = flashing_mount();
-	if (!chip) {
+static const flashing_flash_t *emergency_prepare_storage(const char *title, bool is_writable) {
+	const flashing_flash_t *flash = flashing_mount();
+	if (!flash) {
 		emergency_show_message("Flash", "Flash chip not detected.", NULL);
 		return NULL;
 	}
 	if (!emergency_open_storage(title, is_writable))
 		return NULL;
-	fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip->size };
-	emergency_region_count = regions_scan(chip, &reader, emergency_regions);
-	return chip;
+	fullflash_reader_t reader = { .read = emergency_read_phone, .size = flash->size };
+	emergency_region_count = regions_scan(flash, &reader, emergency_regions);
+	return flash;
 }
 
 static void emergency_format_region(char *line, const region_t *region) {
@@ -491,7 +491,11 @@ static bool emergency_confirm_image_layout(void) {
 	return ui_confirm("Layout differs", lines, ARRAY_SIZE(lines), "Write");
 }
 
-static uint32_t emergency_plan_full_image(storage_file_t *file, const flash_chip_t *chip, flashing_range_t *ranges) {
+static uint32_t emergency_plan_full_image(
+	storage_file_t *file,
+	const flashing_flash_t *flash,
+	flashing_range_t *ranges
+) {
 	bool has_bootcore;
 	if (!emergency_check_full_image(file, &has_bootcore))
 		return 0;
@@ -521,7 +525,7 @@ static uint32_t emergency_plan_full_image(storage_file_t *file, const flash_chip
 		return 0;
 
 	fullflash_reader_t image_reader = { .read = emergency_read_file, .context = file, .size = storage_get_size(file) };
-	emergency_image_region_count = regions_scan(chip, &image_reader, emergency_image_regions);
+	emergency_image_region_count = regions_scan(flash, &image_reader, emergency_image_regions);
 
 	const region_t *bootcore = &emergency_regions[REGION_INDEX_BOOTCORE];
 	if (choices[selected]) {
@@ -539,7 +543,7 @@ static uint32_t emergency_plan_full_image(storage_file_t *file, const flash_chip
 	ranges[0] = (flashing_range_t) {
 		.flash_offset = bootcore->size,
 		.file_offset = bootcore->size,
-		.size = chip->size - bootcore->size,
+		.size = flash->size - bootcore->size,
 	};
 	if (selected == 0)
 		return 1;
@@ -559,9 +563,9 @@ static bool emergency_is_named_after(const storage_file_t *file, const region_t 
 }
 
 static bool emergency_is_region_file(storage_file_t *file, const region_t *region) {
-	const flash_chip_t *chip = flashing_mount();
+	const flashing_flash_t *flash = flashing_mount();
 	fullflash_reader_t reader = { .read = emergency_read_file, .context = file, .size = storage_get_size(file) };
-	return storage_get_size(file) == region->size && regions_is_region_image(chip, &reader, region);
+	return storage_get_size(file) == region->size && regions_is_region_image(flash, &reader, region);
 }
 
 static const region_t *emergency_find_file_region(storage_file_t *file) {
@@ -588,7 +592,7 @@ static bool emergency_parse_address(const char *text, uint32_t *offset) {
 
 static bool emergency_edit_address(
 	storage_file_t *file,
-	const flash_chip_t *chip,
+	const flashing_flash_t *flash,
 	const region_t *region,
 	flashing_range_t *ranges
 ) {
@@ -605,7 +609,7 @@ static bool emergency_edit_address(
 			emergency_show_message(file->name, "Enter a hex address.", NULL);
 			continue;
 		}
-		if (offset >= chip->size || size > chip->size - offset) {
+		if (offset >= flash->size || size > flash->size - offset) {
 			emergency_show_message(file->name, "The file does not fit into the flash at this address.", NULL);
 			continue;
 		}
@@ -628,7 +632,7 @@ static bool emergency_edit_address(
 
 static uint32_t emergency_plan_address(
 	storage_file_t *file,
-	const flash_chip_t *chip,
+	const flashing_flash_t *flash,
 	const region_t *preferred,
 	flashing_range_t *ranges
 ) {
@@ -657,15 +661,19 @@ static uint32_t emergency_plan_address(
 		selected = ui_menu("Write to", pointers, count, selected);
 		if (selected == UI_MENU_CANCELLED)
 			return 0;
-		if (emergency_edit_address(file, chip, choices[selected], ranges))
+		if (emergency_edit_address(file, flash, choices[selected], ranges))
 			return 1;
 	}
 }
 
-static uint32_t emergency_plan_region_file(storage_file_t *file, const flash_chip_t *chip, flashing_range_t *ranges) {
+static uint32_t emergency_plan_region_file(
+	storage_file_t *file,
+	const flashing_flash_t *flash,
+	flashing_range_t *ranges
+) {
 	const region_t *region = emergency_find_file_region(file);
 	if (!region)
-		return emergency_plan_address(file, chip, NULL, ranges);
+		return emergency_plan_address(file, flash, NULL, ranges);
 
 	emergency_lines_t lines = { .count = 0 };
 	emergency_add_line(&lines, "Region file for %s at %08lX, %lu KB.", region->name, FLASHING_BASE + region->start,
@@ -677,7 +685,7 @@ static uint32_t emergency_plan_region_file(storage_file_t *file, const flash_chi
 			ranges[0] = (flashing_range_t) { .flash_offset = region->start, .file_offset = 0, .size = region->size };
 			return 1;
 		case UI_CHOICE_OK:
-			return emergency_plan_address(file, chip, region, ranges);
+			return emergency_plan_address(file, flash, region, ranges);
 		case UI_CHOICE_BACK:
 			break;
 	}
@@ -745,17 +753,17 @@ static bool emergency_refuse_ffs_overwrite(const flashing_range_t *ranges, uint3
 }
 
 static void emergency_apply_image(void) {
-	const flash_chip_t *chip = emergency_prepare_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_APPLY], false);
-	if (!chip)
+	const flashing_flash_t *flash = emergency_prepare_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_APPLY], false);
+	if (!flash)
 		return;
 
 	storage_file_t *file = emergency_select_file(".bin");
 	flashing_range_t ranges[2];
 	uint32_t range_count = 0;
-	if (file && storage_get_size(file) == chip->size) {
-		range_count = emergency_plan_full_image(file, chip, ranges);
+	if (file && storage_get_size(file) == flash->size) {
+		range_count = emergency_plan_full_image(file, flash, ranges);
 	} else if (file) {
-		range_count = emergency_plan_region_file(file, chip, ranges);
+		range_count = emergency_plan_region_file(file, flash, ranges);
 	}
 	if (emergency_refuse_ffs_overwrite(ranges, range_count))
 		range_count = 0;
@@ -777,7 +785,7 @@ static void emergency_apply_image(void) {
 	flashing_result_t result = flashing_write(file, ranges, range_count, emergency_show_progress);
 	storage_close(file);
 	storage_unmount();
-	fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip->size };
+	fullflash_reader_t reader = { .read = emergency_read_phone, .size = flash->size };
 	for (uint32_t i = 0; i < range_count && result.outcome == FLASHING_DONE; i++) {
 		emergency_start_flash_verification();
 		result.outcome = flashing_verify_md5(&reader, ranges[i].flash_offset, &ranges[i], emergency_show_progress);
@@ -1196,7 +1204,7 @@ static void emergency_usb(enum emergency_menu_item item) {
 	CGU_CON2 = (CGU_CON2 & ~CGU_CON2_CLK48M_CLKSEL) | CGU_CON2_CLK48M_CLKSEL_PHASE4;
 	CGU_CON3 = (CGU_CON3 & ~CGU_CON3_CLK48M_CLKDIV) | CGU_CON3_CLK48M_CLKDIV_DIV2;
 
-	const flash_chip_t *chip = flashing_mount();
+	const flashing_flash_t *flash = flashing_mount();
 	fullflash_info_t phone;
 	emergency_read_phone_info(false, &phone);
 	const char *model = emergency_get_model();
@@ -1218,12 +1226,12 @@ static void emergency_usb(enum emergency_menu_item item) {
 		disks[count++] = ffs_disk_init(BOARD_FFS_LAYOUT, flash_block_write, ffs_name);
 	} else if (item == EMERGENCY_MENU_FULLFLASH) {
 		function = "Fullflash";
-		fullflash_reader_t reader = { .read = emergency_read_phone, .size = chip ? chip->size : 0 };
+		fullflash_reader_t reader = { .read = emergency_read_phone, .size = flash ? flash->size : 0 };
 		workspace.flash.program = flash_block_write;
 		struct flash_disk_config config = {
 			.label = model,
 			.regions = emergency_regions,
-			.region_count = chip ? regions_scan(chip, &reader, emergency_regions) : 0,
+			.region_count = flash ? regions_scan(flash, &reader, emergency_regions) : 0,
 			.writer = &workspace.flash,
 			.write_bootcore = write_bootcore,
 		};

@@ -25,9 +25,15 @@ enum flashing_otp_field {
 	FLASHING_OTP_IMEI,
 };
 
+typedef struct flashing_flash_t flashing_flash_t;
 typedef struct flashing_range_t flashing_range_t;
 typedef struct flashing_result_t flashing_result_t;
 typedef bool (*flashing_progress_t)(uint32_t address, uint32_t done, uint32_t total);
+
+struct flashing_flash_t {
+	uint32_t address;
+	uint32_t size;
+};
 
 struct flashing_result_t {
 	enum flashing_outcome outcome;
@@ -41,7 +47,7 @@ struct flashing_range_t {
 	uint8_t md5[MD5_DIGEST_SIZE];
 };
 
-const flash_chip_t *flashing_mount(void);
+const flashing_flash_t *flashing_mount(void);
 bool flashing_read_otp(enum flashing_otp_field field, uint8_t *data, uint32_t size);
 flashing_result_t flashing_write(
 	storage_file_t *file,

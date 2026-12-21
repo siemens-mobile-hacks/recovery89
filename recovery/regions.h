@@ -3,8 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <common/flash/flash.h>
-
+#include "flashing.h"
 #include "fullflash.h"
 
 #define REGION_NAME_MAX		16
@@ -25,7 +24,7 @@ struct region_t {
 	uint32_t size;
 };
 
-uint32_t regions_scan(const flash_chip_t *chip, const fullflash_reader_t *reader, region_t *regions);
+uint32_t regions_scan(const flashing_flash_t *flash, const fullflash_reader_t *reader, region_t *regions);
 const region_t *regions_find(const region_t *regions, uint32_t count, const region_t *wanted);
 bool regions_is_same_layout(
 	const region_t *first,
@@ -33,4 +32,4 @@ bool regions_is_same_layout(
 	const region_t *second,
 	uint32_t second_count
 );
-bool regions_is_region_image(const flash_chip_t *chip, const fullflash_reader_t *reader, const region_t *region);
+bool regions_is_region_image(const flashing_flash_t *flash, const fullflash_reader_t *reader, const region_t *region);

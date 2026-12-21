@@ -163,7 +163,7 @@ static bool patching_has_changes(uint32_t start, uint32_t end) {
 }
 
 static bool patching_is_current(
-	const flash_chip_t *chip,
+	const flashing_flash_t *flash,
 	const vkp_write_t *write,
 	uint32_t index,
 	const uint8_t *expected,
@@ -173,7 +173,7 @@ static bool patching_is_current(
 	for (uint32_t done = 0; done < write->size; done += sizeof(current)) {
 		uint32_t start = write->address + done;
 		uint32_t size = MIN(write->size - done, sizeof(current));
-		memcpy(current, (const void *) (chip->address + start), size);
+		memcpy(current, (const void *) (flash->address + start), size);
 		patching_overlay(current, start, start + size, index, direction);
 		if (memcmp(current, &expected[done], size) != 0)
 			return false;
@@ -190,7 +190,7 @@ static void patching_add_conflict(patching_check_t *check, const vkp_write_t *wr
 }
 
 static void patching_check_write(
-	const flash_chip_t *chip,
+	const flashing_flash_t *flash,
 	uint32_t index,
 	enum patching_direction direction,
 	patching_check_t *check
@@ -208,14 +208,14 @@ static void patching_check_write(
 	else if (write->has_old)
 		expected = &patching_patch->data[write->old_offset];
 
-	bool is_in_flash = write->address < chip->size && write->size <= chip->size - write->address;
+	bool is_in_flash = write->address < flash->size && write->size <= flash->size - write->address;
 	if (!replacement || !is_in_flash) {
 		patching_add_conflict(check, write);
 		return;
 	}
-	if (patching_is_current(chip, write, index, replacement, direction))
+	if (patching_is_current(flash, write, index, replacement, direction))
 		return;
-	if (expected && !patching_is_current(chip, write, index, expected, direction)) {
+	if (expected && !patching_is_current(flash, write, index, expected, direction)) {
 		patching_add_conflict(check, write);
 		return;
 	}
@@ -227,8 +227,8 @@ static void patching_check_write(
 
 void patching_check(const vkp_patch_t *patch, enum patching_direction direction, patching_check_t *check) {
 	*check = (patching_check_t) { .changes = 0 };
-	const flash_chip_t *chip = flashing_mount();
-	if (!chip) {
+	const flashing_flash_t *flash = flashing_mount();
+	if (!flash) {
 		check->conflicts = patch->count;
 		return;
 	}
@@ -236,11 +236,11 @@ void patching_check(const vkp_patch_t *patch, enum patching_direction direction,
 	patching_sort(patch);
 	for (uint32_t i = 0; i < patch->count; i++) {
 		uint32_t index = direction == PATCHING_APPLY ? i : patch->count - 1 - i;
-		patching_check_write(chip, index, direction, check);
+		patching_check_write(flash, index, direction, check);
 	}
 }
 
-static bool patching_measure_blocks(const flash_chip_t *chip, uint32_t *total) {
+static bool patching_measure_blocks(const flashing_flash_t *flash, uint32_t *total) {
 	*total = 0;
 	uint32_t block_end = 0;
 	for (uint32_t i = 0; i < patching_patch->count; i++) {
@@ -251,10 +251,10 @@ static bool patching_measure_blocks(const flash_chip_t *chip, uint32_t *total) {
 		uint32_t address = MAX(write->address, block_end);
 		while (address < write->address + write->size) {
 			flash_block_t block;
-			if (!flash_get_block(FLASH_SPACE_MAIN, chip->address + address, &block))
+			if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + address, &block))
 				return false;
 			*total += block.size;
-			block_end = block.address - chip->address + block.size;
+			block_end = block.address - flash->address + block.size;
 			address = block_end;
 		}
 	}
@@ -262,7 +262,7 @@ static bool patching_measure_blocks(const flash_chip_t *chip, uint32_t *total) {
 }
 
 static flashing_result_t patching_process_blocks(
-	const flash_chip_t *chip,
+	const flashing_flash_t *flash,
 	enum patching_direction direction,
 	bool verify,
 	uint32_t total,
@@ -273,13 +273,13 @@ static flashing_result_t patching_process_blocks(
 	uint32_t end_address = 0;
 	md5_t md5;
 	md5_init(&md5);
-	for (uint32_t offset = 0; offset < chip->size;) {
+	for (uint32_t offset = 0; offset < flash->size;) {
 		uint32_t start = offset;
 		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, chip->address + start, &block)) {
+		if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + start, &block)) {
 			return (flashing_result_t) {
 				.outcome = verify ? FLASHING_VERIFY_FAILED : FLASHING_FAILED,
-				.flash = { .status = FLASH_STATUS_FAILED, .address = chip->address + start },
+				.flash = { .status = FLASH_STATUS_FAILED, .address = flash->address + start },
 			};
 		}
 		offset += block.size;
@@ -318,24 +318,24 @@ flashing_result_t patching_execute(
 ) {
 	patching_check_t check;
 	patching_check(patch, direction, &check);
-	const flash_chip_t *chip = flashing_mount();
-	if (!chip || check.conflicts != 0)
+	const flashing_flash_t *flash = flashing_mount();
+	if (!flash || check.conflicts != 0)
 		return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = { .status = FLASH_STATUS_FAILED } };
 
 	uint32_t total;
-	if (!patching_measure_blocks(chip, &total))
+	if (!patching_measure_blocks(flash, &total))
 		return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = { .status = FLASH_STATUS_FAILED } };
 	if (total == 0)
 		return (flashing_result_t) { .outcome = FLASHING_DONE };
 
 	uint8_t expected[MD5_DIGEST_SIZE];
-	flashing_result_t result = patching_process_blocks(chip, direction, false, total, expected, progress);
+	flashing_result_t result = patching_process_blocks(flash, direction, false, total, expected, progress);
 	if (result.outcome != FLASHING_DONE)
 		return result;
 
 	uint8_t actual[MD5_DIGEST_SIZE];
 	start_verify();
-	result = patching_process_blocks(chip, direction, true, total, actual, progress);
+	result = patching_process_blocks(flash, direction, true, total, actual, progress);
 	if (result.outcome == FLASHING_DONE && memcmp(expected, actual, sizeof(actual)) != 0)
 		result.outcome = FLASHING_MD5_MISMATCH;
 	return result;

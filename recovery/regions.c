@@ -41,12 +41,12 @@ static void region_add(region_t *regions, uint32_t *count, const char *name, uin
 	region->size = size;
 }
 
-static uint32_t regions_scan_named(const flash_chip_t *chip, const fullflash_reader_t *reader, region_t *named) {
+static uint32_t regions_scan_named(const flashing_flash_t *flash, const fullflash_reader_t *reader, region_t *named) {
 	uint32_t count = 0;
 
-	for (uint32_t offset = REGION_BOOTCORE_SIZE; offset < chip->size;) {
+	for (uint32_t offset = REGION_BOOTCORE_SIZE; offset < flash->size;) {
 		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, chip->address + offset, &block))
+		if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + offset, &block))
 			break;
 
 		char name[REGION_NAME_MAX];
@@ -86,12 +86,12 @@ static void regions_add_ffs_union(const region_t *named, uint32_t count, region_
 		region_add(regions, regions_count, "FFS", start, end - start);
 }
 
-uint32_t regions_scan(const flash_chip_t *chip, const fullflash_reader_t *reader, region_t *regions) {
+uint32_t regions_scan(const flashing_flash_t *flash, const fullflash_reader_t *reader, region_t *regions) {
 	region_t named[REGION_MAX_COUNT];
-	uint32_t named_count = regions_scan_named(chip, reader, named);
+	uint32_t named_count = regions_scan_named(flash, reader, named);
 	uint32_t count = 0;
 
-	uint32_t firmware_end = chip->size;
+	uint32_t firmware_end = flash->size;
 	for (uint32_t i = 0; i < named_count; i++) {
 		if (named[i].start >= REGION_FIRMWARE_START) {
 			firmware_end = named[i].start;
@@ -99,7 +99,7 @@ uint32_t regions_scan(const flash_chip_t *chip, const fullflash_reader_t *reader
 		}
 	}
 
-	region_add(regions, &count, "FULLFLASH", 0, chip->size);
+	region_add(regions, &count, "FULLFLASH", 0, flash->size);
 	region_add(regions, &count, "BOOTCORE", 0, REGION_BOOTCORE_SIZE);
 	for (uint32_t i = 0; i < named_count && named[i].start < REGION_FIRMWARE_START; i++)
 		region_add(regions, &count, named[i].name, named[i].start, named[i].size);
@@ -146,12 +146,16 @@ static bool region_has_cjkt(const fullflash_reader_t *reader) {
 	return (magic[0] | (magic[1] << 8) | (magic[2] << 16) | ((uint32_t) magic[3] << 24)) == REGION_CJKT_MAGIC;
 }
 
-static bool region_has_block_names(const flash_chip_t *chip, const fullflash_reader_t *reader, const region_t *region) {
+static bool region_has_block_names(
+	const flashing_flash_t *flash,
+	const fullflash_reader_t *reader,
+	const region_t *region
+) {
 	bool is_ffs_union = strcmp(region->name, "FFS") == 0;
 
 	for (uint32_t offset = 0; offset < region->size;) {
 		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, chip->address + region->start + offset, &block))
+		if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + region->start + offset, &block))
 			return false;
 
 		char name[REGION_NAME_MAX];
@@ -164,8 +168,8 @@ static bool region_has_block_names(const flash_chip_t *chip, const fullflash_rea
 	return true;
 }
 
-bool regions_is_region_image(const flash_chip_t *chip, const fullflash_reader_t *reader, const region_t *region) {
+bool regions_is_region_image(const flashing_flash_t *flash, const fullflash_reader_t *reader, const region_t *region) {
 	if (strcmp(region->name, "BOOTCORE") == 0 || strcmp(region->name, "FIRMWARE") == 0)
 		return region_has_cjkt(reader);
-	return region_has_block_names(chip, reader, region);
+	return region_has_block_names(flash, reader, region);
 }

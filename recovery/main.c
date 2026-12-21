@@ -282,7 +282,7 @@ static void emergency_show_info(void) {
 		emergency_add_line(&lines, "BKEY\t-");
 	}
 	emergency_add_line(&lines, "Boot\tbootcore %u.%u, firmware %s", info.bootcore_major, info.bootcore_minor,
-		boot_is_firmware_present() ? "ok" : "missing");
+		boot_find_firmware() ? "ok" : "missing");
 	ui_show_text("Phone info", lines.pointers, lines.count);
 }
 

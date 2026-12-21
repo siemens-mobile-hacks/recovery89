@@ -167,7 +167,7 @@ set_source_files_properties(stub/serial-recovery.S PROPERTIES
 	OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/recovery.elf")
 
 find_program(ELF2VKP elf2vkp REQUIRED)
-add_library(bootcore-reference OBJECT patch/reference.S)
+add_library(erased-bootcore OBJECT patch/erased.S)
 add_executable(emergency_menu patch/patch.S)
 set_property(TARGET emergency_menu PROPERTY SUFFIX ".elf")
 add_dependencies(emergency_menu emergency-stub)
@@ -179,12 +179,16 @@ set_property(TARGET emergency_menu APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT
 
 add_custom_command(
 	OUTPUT emergency_menu.vkp
-	BYPRODUCTS bootcore-reference.bin
-	COMMAND ${ARM_OBJCOPY} -O binary $<TARGET_OBJECTS:bootcore-reference> bootcore-reference.bin
-	COMMAND ${ELF2VKP} --section-names --chunk-size 64
-		--header-from-file "${CMAKE_CURRENT_SOURCE_DIR}/patch/header.txt"
-		-f bootcore-reference.bin -i $<TARGET_FILE:emergency_menu> -o emergency_menu.vkp
-	DEPENDS emergency_menu bootcore-reference $<TARGET_OBJECTS:bootcore-reference> patch/header.txt
+	BYPRODUCTS erased-bootcore.bin emergency-hooks.hex emergency-hooks.vkp emergency-stub-patch.hex
+	COMMAND ${ARM_OBJCOPY} -O binary $<TARGET_OBJECTS:erased-bootcore> erased-bootcore.bin
+	COMMAND ${ARM_OBJCOPY} -O ihex --only-section=.HookBC85 --only-section=.HookBC75
+		$<TARGET_FILE:emergency_menu> emergency-hooks.hex
+	COMMAND ${ARM_OBJCOPY} -O ihex --only-section=.Stub $<TARGET_FILE:emergency_menu> emergency-stub-patch.hex
+	COMMAND ${ELF2VKP} --header-from-file "${CMAKE_CURRENT_SOURCE_DIR}/patch/header.txt"
+		-i emergency-hooks.hex -o emergency-hooks.vkp
+	COMMAND ${ELF2VKP} --chunk-size 64 --header-from-file emergency-hooks.vkp
+		-f erased-bootcore.bin -i emergency-stub-patch.hex -o emergency_menu.vkp
+	DEPENDS emergency_menu erased-bootcore $<TARGET_OBJECTS:erased-bootcore> patch/header.txt
 	VERBATIM
 )
 add_custom_target(vkp ALL DEPENDS emergency_menu.vkp)

@@ -1,10 +1,7 @@
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
 
-#define BOOT_FIRMWARE_MAGIC_ADDR	0xA008003C
-
-bool boot_is_firmware_present(void);
-uint32_t boot_get_early_init(void);
+uint32_t boot_find_firmware(void);
+uint32_t boot_get_early_init(uint32_t firmware_check_return);
 void boot_clean_caches_for_execution(void);

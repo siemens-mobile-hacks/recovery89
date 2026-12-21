@@ -1,5 +1,7 @@
 #include "boot.h"
 
+#define BOOT_FIRMWARE_VECTOR_ADDR	0xA0080038
+#define BOOT_FIRMWARE_MAGIC_ADDR	0xA008003C
 #define BOOT_MAGIC_CJKT				0x544B4A43
 #define BOOT_FIRMWARE_MAGIC_ALT		0x930D572B
 
@@ -7,14 +9,18 @@ static uint32_t boot_read_word(uint32_t address) {
 	return *(volatile uint32_t *) address;
 }
 
-bool boot_is_firmware_present(void) {
-	uint32_t magic = boot_read_word(BOOT_FIRMWARE_MAGIC_ADDR);
-	return magic == BOOT_MAGIC_CJKT || magic == BOOT_FIRMWARE_MAGIC_ALT;
+static uint32_t boot_get_bl_target(uint32_t address) {
+	return address + 8 + ((int32_t) (boot_read_word(address) << 8) >> 6);
 }
 
-uint32_t boot_get_early_init(void) {
-	uint32_t service_mode = 0xA0001028 + 8 + ((int32_t) (boot_read_word(0xA0001028) << 8) >> 6);
-	return service_mode + 4 + 8 + ((int32_t) (boot_read_word(service_mode + 4) << 8) >> 6);
+uint32_t boot_find_firmware(void) {
+	uint32_t magic = boot_read_word(BOOT_FIRMWARE_MAGIC_ADDR);
+	return magic == BOOT_MAGIC_CJKT || magic == BOOT_FIRMWARE_MAGIC_ALT ? BOOT_FIRMWARE_VECTOR_ADDR : 0;
+}
+
+uint32_t boot_get_early_init(uint32_t firmware_check_return) {
+	uint32_t service_mode = boot_get_bl_target(firmware_check_return + 8);
+	return boot_get_bl_target(service_mode + 4);
 }
 
 void __attribute__((target("arm"))) boot_clean_caches_for_execution(void) {

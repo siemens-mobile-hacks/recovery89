@@ -51,7 +51,7 @@ function prepareFlash(image: string, output: string, boot: Boot) {
 	assert(patch.valid && patch.writes.length, patch.errors.join("\n") || "Empty recovery patch");
 	for (const write of patch.writes) {
 		const current = flash.subarray(write.addr, write.addr + write.size);
-		assert(write.old && (current.equals(write.old) || current.equals(write.new)),
+		assert(!write.old || current.equals(write.old) || current.equals(write.new),
 			"Recovery patch conflict at 0x" + write.addr.toString(16));
 		current.set(write.new);
 	}

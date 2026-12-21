@@ -150,6 +150,11 @@ Eject both before disconnecting.
 Recovery89 starts from the memory card when the card has it, otherwise from the phone memory.
 To update Recovery89, replace `recovery.elf`. You only need to install the patch once.
 
+`emergency_menu.vkp` fits both PMB8876 bootcore families: x85bc (EL71, E71, S68, C81, M81, M72, CL61) and x75bc (S75, SL75).
+Each family calls the stub from its own address, and that address is empty in the other family.
+The patch writes both hooks without old data, so it applies to either bootcore.
+A flasher cannot undo the hooks; restore the bootcore from the backup instead.
+
 ## Releases
 
 1. Raise `VERSION` in `project()` in `CMakeLists.txt` and push it to `master`.

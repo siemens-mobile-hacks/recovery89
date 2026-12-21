@@ -1,2 +1,3 @@
-; Emergency recovery loader for the BenQ-Siemens SG2 bootcore (EL71, E71, S68)
+; Emergency recovery loader for the Siemens PMB8876 bootcores x85bc (EL71, E71, S68, C81, M81, M72, CL61) and x75bc (S75, SL75)
 ; Hold * and switch the phone on: runs boot/recovery.elf from the memory card or System/boot/recovery.elf from the phone memory
+; The hooks have no old data: each bootcore takes its own hook, the other one lands in its empty space

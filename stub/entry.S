@@ -8,10 +8,11 @@ emergency_hook:
 	bl	stub_is_menu_requested
 	cmp	r0, #0
 	movne	r0, sp
+	ldrne	r1, [sp, #4]
 	ldrne	r12, =stub_start_menu
 	bxne	r12
 	pop	{r4, lr}
-	ldr	r12, =0xA0001030
+	ldr	r12, =boot_find_firmware
 	bx	r12
 
 .global stub_enter_sdram
@@ -35,7 +36,7 @@ stub_return_to_bootcore:
 	str	r3, [r0, #EBU_SDRMCON0]
 	str	r2, [r0, #EBU_ADDRSEL1]
 	pop	{r4, lr}
-	ldr	r12, =0xA0001030
+	ldr	r12, =boot_find_firmware
 	bx	r12
 
 .ltorg

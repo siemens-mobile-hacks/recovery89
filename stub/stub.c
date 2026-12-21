@@ -57,8 +57,8 @@ bool stub_is_menu_requested(void) {
 	return is_requested;
 }
 
-void __attribute__((noreturn)) stub_start_menu(uint32_t bootcore_sp) {
-	((void (*)(void)) boot_get_early_init())();
+void __attribute__((noreturn)) stub_start_menu(uint32_t bootcore_sp, uint32_t firmware_check_return) {
+	((void (*)(void)) boot_get_early_init(firmware_check_return))();
 	struct stub_sdram_config bootcore_sdram = {
 		.addrsel = EBU_ADDRSEL(STUB_SDRAM_CS),
 		.sdrmcon = EBU_SDRMCON(STUB_SDRAM_CONTROLLER),

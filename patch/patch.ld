@@ -1,6 +1,10 @@
 SECTIONS {
-    .Hook 0xA000101C : {
-        KEEP(*(.text.Hook))
+    .HookBC85 0xA000101C : {
+        KEEP(*(.text.HookBC85))
+    }
+
+    .HookBC75 0xA0000088 : {
+        KEEP(*(.text.HookBC75))
     }
 
     .Stub 0xA001A000 : {

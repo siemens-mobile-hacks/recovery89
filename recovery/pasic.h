@@ -26,3 +26,5 @@ void pasic_set_backlight(const pasic_t *pasic, uint8_t percent);
 void pasic_restore_registers(void);
 void pasic_extend_watchdog_timeout(void);
 void pasic_power_off(void);
+uint8_t pasic_read_outport(void);
+void pasic_write_outport(uint8_t value);

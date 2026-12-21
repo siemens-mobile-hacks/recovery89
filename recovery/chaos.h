@@ -28,6 +28,7 @@ struct chaos_status {
 };
 
 struct chaos_link {
+	void (*poll)(void);
 	bool (*is_ready)(void);
 	bool (*poll_reset)(void);
 	bool (*poll_hangup)(void);
@@ -35,11 +36,12 @@ struct chaos_link {
 	bool (*send)(const void *data, uint32_t size);
 	bool (*can_set_speed)(uint32_t baud_rate);
 	void (*set_speed)(uint32_t baud_rate);
-	uint32_t boot_baud_rate;
+	bool (*restart)(void);
 };
 
 extern const struct chaos_link chaos_usb_link;
 extern const struct chaos_link chaos_serial_link;
+extern const struct chaos_link chaos_bluetooth_link;
 
 void chaos_start(const struct chaos_link *link, void (*report)(void), struct flash_writer *writer);
 bool chaos_poll(void);

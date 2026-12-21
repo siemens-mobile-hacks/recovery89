@@ -24,6 +24,11 @@ add_executable(recovery
 	${SIEFFS}/src/sieffs_store.c
 	recovery/backlight.c
 	recovery/board.c
+	recovery/bt-hci.c
+	recovery/bt-l2cap.c
+	recovery/bt-rfcomm.c
+	recovery/bt-sdp.c
+	recovery/bt-uart.c
 	recovery/cache.c
 	recovery/dif.c
 	recovery/diskio.c

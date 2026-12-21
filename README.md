@@ -136,6 +136,14 @@ Use V_Klay with a serial data cable on the phone’s connector.
 Set the boot speed to 115200; V_Klay may then switch to any Chaos speed up to 3250000.
 When V_Klay quits, the phone waits for the next session at 115200; Back leaves the mode.
 
+## Start V-Klay via Bluetooth
+
+Pair the computer with the phone named “EL71 Recovery” (or the phone’s model) using the PIN on the screen.
+Then open the computer’s Bluetooth serial port for the phone in V_Klay.
+The phone offers one Serial Port service and accepts its connection only once the link is encrypted.
+The pairing lasts until the mode is left; the next start shows a new PIN.
+When V_Klay quits, the phone waits for the next session; Back leaves the mode and turns Bluetooth off.
+
 ## Mount Fullflash via USB
 
 ![Fullflash mounted with bootcore protection enabled](docs/screenshots/fullflash.png)

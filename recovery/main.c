@@ -11,6 +11,7 @@
 #include "cache.h"
 #include "chaos.h"
 #include "bsp-image.h"
+#include "bt-hci.h"
 #include "elf.h"
 #include "ffs-disk.h"
 #include "ffs-volume.h"
@@ -59,6 +60,7 @@ enum emergency_menu_item {
 	EMERGENCY_MENU_RUN_ELF,
 	EMERGENCY_MENU_CHAOS,
 	EMERGENCY_MENU_SERIAL_CHAOS,
+	EMERGENCY_MENU_BLUETOOTH_CHAOS,
 	EMERGENCY_MENU_FULLFLASH,
 	EMERGENCY_MENU_STORAGE,
 	EMERGENCY_MENU_INFO,
@@ -81,6 +83,7 @@ static const char *const EMERGENCY_MENU_ITEMS[] = {
 	[EMERGENCY_MENU_RUN_ELF] = "Run ELF",
 	[EMERGENCY_MENU_CHAOS] = "Start V-Klay via USB",
 	[EMERGENCY_MENU_SERIAL_CHAOS] = "Start V-Klay via serial",
+	[EMERGENCY_MENU_BLUETOOTH_CHAOS] = "Start V-Klay via Bluetooth",
 	[EMERGENCY_MENU_FULLFLASH] = "Mount Fullflash via USB",
 	[EMERGENCY_MENU_STORAGE] = "Mount SD & FFS via USB",
 	[EMERGENCY_MENU_INFO] = "Phone info",
@@ -1180,6 +1183,10 @@ static void emergency_chaos_progress(void) {
 	emergency_add_line(&lines, "%s", connected ? operation : "Waiting for connection");
 	if (emergency_chaos_link == &chaos_serial_link)
 		emergency_add_line(&lines, "Port  %lu bps", serial_link_baud_rate);
+	if (emergency_chaos_link == &chaos_bluetooth_link && !connected) {
+		emergency_add_line(&lines, "Name  %s Recovery", emergency_get_model());
+		emergency_add_line(&lines, "PIN  %s", bt_hci_pin);
+	}
 	if (connected && chaos_progress.length) {
 		if (chaos_progress.command != CHAOS_BSL && chaos_progress.command != CHAOS_HELLO)
 			emergency_add_line(&lines, "Address  %08lX", chaos_progress.address);
@@ -1193,15 +1200,11 @@ static void emergency_chaos_progress(void) {
 	ui_activity_update(lines.pointers, lines.count);
 }
 
-static void emergency_start_serial_chaos(void) {
-	ui_softkeys_t keys = { .right = "Back" };
-	const char *waiting[] = { "Starting serial port..." };
-	ui_activity_start(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_SERIAL_CHAOS], &keys, waiting, ARRAY_SIZE(waiting));
+static void emergency_run_chaos(const struct chaos_link *link) {
 	flashing_mount();
 	workspace.flash.program = flash_block_write;
-	emergency_chaos_link = &chaos_serial_link;
-	chaos_start(&chaos_serial_link, emergency_chaos_progress, &workspace.flash);
-	serial_link_start();
+	emergency_chaos_link = link;
+	chaos_start(link, emergency_chaos_progress, &workspace.flash);
 	stopwatch_t scan = stopwatch_get();
 	while (chaos_poll()) {
 		if (stopwatch_elapsed_ms(scan) < EMERGENCY_KEY_SCAN_MS)
@@ -1211,7 +1214,30 @@ static void emergency_start_serial_chaos(void) {
 		emergency_chaos_progress();
 		scan = stopwatch_get();
 	}
+}
+
+static void emergency_start_serial_chaos(void) {
+	ui_softkeys_t keys = { .right = "Back" };
+	const char *waiting[] = { "Starting serial port..." };
+	ui_activity_start(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_SERIAL_CHAOS], &keys, waiting, ARRAY_SIZE(waiting));
+	serial_link_start();
+	emergency_run_chaos(&chaos_serial_link);
 	serial_link_stop();
+}
+
+static void emergency_start_bluetooth_chaos(void) {
+	const char *title = EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_BLUETOOTH_CHAOS];
+	ui_softkeys_t keys = { .right = "Back" };
+	const char *waiting[] = { "Starting Bluetooth..." };
+	ui_activity_start(title, &keys, waiting, ARRAY_SIZE(waiting));
+	char name[UI_LINE_SIZE];
+	snprintf(name, sizeof(name), "%s Recovery", emergency_get_model());
+	if (!emergency_has_pasic || !bt_hci_start(name)) {
+		emergency_show_message(title, "Bluetooth did not start.", NULL);
+		return;
+	}
+	emergency_run_chaos(&chaos_bluetooth_link);
+	bt_hci_stop();
 }
 
 static void emergency_usb(enum emergency_menu_item item) {
@@ -1409,6 +1435,9 @@ int main(void) {
 				break;
 			case EMERGENCY_MENU_SERIAL_CHAOS:
 				emergency_start_serial_chaos();
+				break;
+			case EMERGENCY_MENU_BLUETOOTH_CHAOS:
+				emergency_start_bluetooth_chaos();
 				break;
 			case EMERGENCY_MENU_CHAOS:
 			case EMERGENCY_MENU_FULLFLASH:

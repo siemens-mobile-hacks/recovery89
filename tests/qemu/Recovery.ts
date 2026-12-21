@@ -11,6 +11,7 @@ import { inject } from "vitest";
 import type { UsbIpClient } from "pmb887x-bsp-host/src/UsbIpClient.ts";
 import { Screen } from "./Screen.ts";
 import { BACKLIGHT_ALWAYS_ON, createCard, type Card } from "./card.ts";
+import { BluetoothAir } from "./bluetooth.ts";
 import { SerialPort } from "./serial.ts";
 import { writeFfsFiles, type FfsFiles } from "./ffs.ts";
 
@@ -40,6 +41,7 @@ export type Boot = {
 	args?: string[];
 	usb?: boolean;
 	serial?: boolean;
+	bluetooth?: boolean;
 };
 
 function prepareFlash(image: string, output: string, boot: Boot) {
@@ -83,6 +85,7 @@ export class Recovery {
 	readonly #shots: string;
 	readonly #log = join(this.work, "qemu.log");
 	readonly #serial = join(this.work, "usart0.sock");
+	#air: BluetoothAir | undefined;
 	#process: ChildProcess | undefined;
 	#monitor?: Socket;
 	#output?: AsyncIterator<Buffer>;
@@ -140,6 +143,10 @@ export class Recovery {
 		}
 		if (boot.serial)
 			args.push("--serial", "unix:" + this.#serial + ",server=on,wait=off");
+		if (boot.bluetooth) {
+			this.#air = await BluetoothAir.start(join(this.work, "bluetooth"));
+			args.push("--bt-socket", this.#air.socket);
+		}
 		args.push("--rw", ...(boot.args ?? []));
 		const log = openSync(this.#log, "w");
 		const started = Date.now();
@@ -236,6 +243,7 @@ export class Recovery {
 	}
 
 	async stop() {
+		this.#air?.stop();
 		const child = this.#process;
 		if (!child?.pid)
 			return;
@@ -364,6 +372,11 @@ export class Recovery {
 
 	serial() {
 		return SerialPort.connect(this.#serial, 15000);
+	}
+
+	bluetoothAir() {
+		assert(this.#air, "The scenario has no Bluetooth air");
+		return this.#air.socket;
 	}
 
 	async usb(mode: Mode, test: (device: UsbIpClient) => Promise<void>, exitKey?: "Back" | "Discard") {

@@ -4,6 +4,8 @@
 #include <string.h>
 #include <usb-cdc-acm.h>
 
+#include "bt-hci.h"
+#include "bt-rfcomm.h"
 #include "serial-link.h"
 #include "usb-link.h"
 
@@ -316,6 +318,7 @@ void chaos_start(const struct chaos_link *transport, void (*report)(void), struc
 }
 
 bool chaos_poll(void) {
+	link->poll();
 	bool is_hangup = link->poll_hangup();
 	if (link->poll_reset() || (bsl_state == BSL_DONE && is_hangup))
 		chaos_reset();
@@ -356,9 +359,8 @@ bool chaos_poll(void) {
 			chaos_progress = (struct chaos_status) { .command = CHAOS_INFO };
 			return link->send(&info, sizeof(info)) && link->send(&info, 0);
 		case CHAOS_QUIT:
-			if (!link->boot_baud_rate)
+			if (!link->restart())
 				return false;
-			link->set_speed(link->boot_baud_rate);
 			chaos_reset();
 			return true;
 		case CHAOS_READ:
@@ -391,38 +393,69 @@ static uint32_t chaos_usb_receive(uint8_t *data, uint32_t size) {
 	return packet;
 }
 
-static bool chaos_usb_can_set_speed(__attribute__((unused)) uint32_t baud_rate) {
+static bool chaos_any_speed(__attribute__((unused)) uint32_t baud_rate) {
 	return true;
 }
 
-static void chaos_usb_set_speed(__attribute__((unused)) uint32_t baud_rate) {
+static void chaos_keep_speed(__attribute__((unused)) uint32_t baud_rate) {
+}
+
+static void chaos_no_poll(void) {
+}
+
+static bool chaos_no_event(void) {
+	return false;
+}
+
+static bool chaos_end_session(void) {
+	return false;
+}
+
+static bool chaos_wait_for_session(void) {
+	return true;
 }
 
 const struct chaos_link chaos_usb_link = {
+	.poll = chaos_no_poll,
 	.is_ready = chaos_usb_is_ready,
 	.poll_reset = usb_link_poll_reset,
 	.poll_hangup = chaos_usb_poll_hangup,
 	.receive = chaos_usb_receive,
 	.send = usb_link_send,
-	.can_set_speed = chaos_usb_can_set_speed,
-	.set_speed = chaos_usb_set_speed,
+	.can_set_speed = chaos_any_speed,
+	.set_speed = chaos_keep_speed,
+	.restart = chaos_end_session,
 };
 
 static bool chaos_serial_is_ready(void) {
 	return true;
 }
 
-static bool chaos_serial_poll_event(void) {
-	return false;
+static bool chaos_serial_restart(void) {
+	serial_link_set_speed(SERIAL_LINK_BOOT_BAUD_RATE);
+	return true;
 }
 
 const struct chaos_link chaos_serial_link = {
+	.poll = chaos_no_poll,
 	.is_ready = chaos_serial_is_ready,
-	.poll_reset = chaos_serial_poll_event,
-	.poll_hangup = chaos_serial_poll_event,
+	.poll_reset = chaos_no_event,
+	.poll_hangup = chaos_no_event,
 	.receive = serial_link_receive,
 	.send = serial_link_send,
 	.can_set_speed = serial_link_can_set_speed,
 	.set_speed = serial_link_set_speed,
-	.boot_baud_rate = SERIAL_LINK_BOOT_BAUD_RATE,
+	.restart = chaos_serial_restart,
+};
+
+const struct chaos_link chaos_bluetooth_link = {
+	.poll = bt_hci_poll,
+	.is_ready = bt_rfcomm_is_connected,
+	.poll_reset = bt_rfcomm_poll_disconnect,
+	.poll_hangup = chaos_no_event,
+	.receive = bt_rfcomm_read,
+	.send = bt_rfcomm_write,
+	.can_set_speed = chaos_any_speed,
+	.set_speed = chaos_keep_speed,
+	.restart = chaos_wait_for_session,
 };

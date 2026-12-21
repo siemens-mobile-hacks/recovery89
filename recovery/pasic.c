@@ -134,3 +134,11 @@ void pasic_extend_watchdog_timeout(void) {
 void pasic_power_off(void) {
 	pasic_write(D1094XX_POWER, pasic_read(D1094XX_POWER) | D1094XX_POWER_POWEROFF);
 }
+
+uint8_t pasic_read_outport(void) {
+	return pasic_read(D1094XX_OUTPORT_CONTROL);
+}
+
+void pasic_write_outport(uint8_t value) {
+	pasic_write(D1094XX_OUTPORT_CONTROL, value);
+}

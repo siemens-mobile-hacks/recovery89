@@ -27,6 +27,7 @@
 #include "rtc.h"
 #include "sd.h"
 #include "sdram.h"
+#include "serial-link.h"
 #include "storage.h"
 #include "ui.h"
 #include "usb-link.h"
@@ -48,6 +49,7 @@
 #define EMERGENCY_EXTRAM_BASE	0xB0000000
 #define EMERGENCY_DMAC_CHANNELS	8
 #define EMERGENCY_BOOT_INI_MAX	4096
+#define EMERGENCY_KEY_SCAN_MS	20
 
 enum emergency_menu_item {
 	EMERGENCY_MENU_REBOOT,
@@ -56,6 +58,7 @@ enum emergency_menu_item {
 	EMERGENCY_MENU_PATCH,
 	EMERGENCY_MENU_RUN_ELF,
 	EMERGENCY_MENU_CHAOS,
+	EMERGENCY_MENU_SERIAL_CHAOS,
 	EMERGENCY_MENU_FULLFLASH,
 	EMERGENCY_MENU_STORAGE,
 	EMERGENCY_MENU_INFO,
@@ -77,6 +80,7 @@ static const char *const EMERGENCY_MENU_ITEMS[] = {
 	[EMERGENCY_MENU_PATCH] = "Apply patch (VKP)",
 	[EMERGENCY_MENU_RUN_ELF] = "Run ELF",
 	[EMERGENCY_MENU_CHAOS] = "Start V-Klay via USB",
+	[EMERGENCY_MENU_SERIAL_CHAOS] = "Start V-Klay via serial",
 	[EMERGENCY_MENU_FULLFLASH] = "Mount Fullflash via USB",
 	[EMERGENCY_MENU_STORAGE] = "Mount SD & FFS via USB",
 	[EMERGENCY_MENU_INFO] = "Phone info",
@@ -87,6 +91,7 @@ static uint8_t emergency_hwid;
 static pasic_t emergency_pasic;
 static bool emergency_has_pasic;
 static uint32_t emergency_boot_addrsel0;
+static const struct chaos_link *emergency_chaos_link;
 static storage_entry_t emergency_entries[EMERGENCY_MAX_FILES];
 static storage_file_t emergency_file;
 union recovery_workspace workspace;
@@ -1168,8 +1173,10 @@ static void emergency_chaos_progress(void) {
 			break;
 	}
 	emergency_lines_t lines = { 0 };
-	bool connected = usb_link_configured;
+	bool connected = emergency_chaos_link->is_ready();
 	emergency_add_line(&lines, "%s", connected ? operation : "Waiting for connection");
+	if (emergency_chaos_link == &chaos_serial_link)
+		emergency_add_line(&lines, "Port  %lu bps", serial_link_baud_rate);
 	if (connected && chaos_progress.length) {
 		if (chaos_progress.command != CHAOS_BSL && chaos_progress.command != CHAOS_HELLO)
 			emergency_add_line(&lines, "Address  %08lX", chaos_progress.address);
@@ -1181,6 +1188,27 @@ static void emergency_chaos_progress(void) {
 		}
 	}
 	ui_activity_update(lines.pointers, lines.count);
+}
+
+static void emergency_start_serial_chaos(void) {
+	ui_softkeys_t keys = { .right = "Back" };
+	const char *waiting[] = { "Starting serial port..." };
+	ui_activity_start(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_SERIAL_CHAOS], &keys, waiting, ARRAY_SIZE(waiting));
+	flashing_mount();
+	workspace.flash.program = flash_block_write;
+	emergency_chaos_link = &chaos_serial_link;
+	chaos_start(&chaos_serial_link, emergency_chaos_progress, &workspace.flash);
+	serial_link_start();
+	stopwatch_t scan = stopwatch_get();
+	while (chaos_poll()) {
+		if (stopwatch_elapsed_ms(scan) < EMERGENCY_KEY_SCAN_MS)
+			continue;
+		if (ui_is_cancel_pressed())
+			break;
+		emergency_chaos_progress();
+		scan = stopwatch_get();
+	}
+	serial_link_stop();
 }
 
 static void emergency_usb(enum emergency_menu_item item) {
@@ -1238,7 +1266,8 @@ static void emergency_usb(enum emergency_menu_item item) {
 		disks[count++] = flash_disk_init(&config);
 	} else {
 		workspace.flash.program = flash_block_write;
-		chaos_start(emergency_chaos_progress, &workspace.flash);
+		emergency_chaos_link = &chaos_usb_link;
+		chaos_start(&chaos_usb_link, emergency_chaos_progress, &workspace.flash);
 		usb_cdc_set_status(&chaos_progress, sizeof(chaos_progress));
 	}
 	snprintf(product, sizeof(product), "%s %s", model, function);
@@ -1274,7 +1303,7 @@ static void emergency_usb(enum emergency_menu_item item) {
 		} else if (!chaos_poll()) {
 			break;
 		}
-		if (stopwatch_elapsed_ms(scan) >= 20) {
+		if (stopwatch_elapsed_ms(scan) >= EMERGENCY_KEY_SCAN_MS) {
 			if (ui_is_cancel_pressed()) {
 				bool synced = true;
 				for (uint32_t i = 0; i < count; i++) {
@@ -1373,6 +1402,9 @@ int main(void) {
 				break;
 			case EMERGENCY_MENU_RUN_ELF:
 				emergency_run_elf();
+				break;
+			case EMERGENCY_MENU_SERIAL_CHAOS:
+				emergency_start_serial_chaos();
 				break;
 			case EMERGENCY_MENU_CHAOS:
 			case EMERGENCY_MENU_FULLFLASH:

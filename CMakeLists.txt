@@ -43,6 +43,7 @@ add_executable(recovery
 	recovery/regions.c
 	recovery/rtc.c
 	recovery/sd-dma.c
+	recovery/serial-link.c
 	recovery/sprite.c
 	recovery/storage.c
 	recovery/ui.c

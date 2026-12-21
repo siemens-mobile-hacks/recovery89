@@ -126,6 +126,12 @@ When both files set `timeout` or `default`, the phone memory value wins.
 
 Use V_Klay or x65flasher to read and write the phone’s flash over USB.
 
+## Start V-Klay via serial
+
+Use V_Klay with a serial data cable on the phone’s connector.
+Set the boot speed to 115200; V_Klay may then switch to any Chaos speed up to 3250000.
+When V_Klay quits, the phone waits for the next session at 115200; Back leaves the mode.
+
 ## Mount Fullflash via USB
 
 ![Fullflash mounted with bootcore protection enabled](docs/screenshots/fullflash.png)

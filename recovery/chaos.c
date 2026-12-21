@@ -4,6 +4,7 @@
 #include <string.h>
 #include <usb-cdc-acm.h>
 
+#include "serial-link.h"
 #include "usb-link.h"
 
 #define CHAOS_FLASH_BASE 0xA0000000
@@ -52,11 +53,15 @@ static uint32_t available;
 static uint32_t cursor;
 static uint8_t block[USB_DMA_CHUNK] __attribute__((aligned(32)));
 static uint32_t crc_table[256];
+static const uint32_t CHAOS_SPEEDS[] = {
+	57600, 115200, 230400, 460800, 614400, 921600, 1228800, 1625000, 1500000, 3250000,
+};
+
+static const struct chaos_link *link;
 static void (*report_progress)(void);
 static struct flash_writer *writer;
 static bool connected;
 static bool speed_pending;
-static bool previous_dtr;
 static enum bsl_state bsl_state;
 static uint8_t bsl_checksum;
 static stopwatch_t bsl_received;
@@ -106,14 +111,9 @@ static void chaos_identify(void) {
 }
 
 static bool chaos_fill(void) {
-	uint32_t size;
-	if (!usb_link_has_packet(&size))
-		return false;
-	if (size > sizeof(input) || !usb_link_receive(input, size))
-		return false;
 	cursor = 0;
-	available = size;
-	return size != 0;
+	available = link->receive(input, sizeof(input));
+	return available != 0;
 }
 
 static bool chaos_receive(uint8_t *dest, uint32_t size) {
@@ -136,10 +136,10 @@ static bool chaos_receive(uint8_t *dest, uint32_t size) {
 
 static bool chaos_program(const flash_block_t *target, uint32_t address, uint32_t length) {
 	static const uint8_t BEGIN[] = { 1, 1 };
-	if (!usb_link_send(BEGIN, sizeof(BEGIN)))
+	if (!link->send(BEGIN, sizeof(BEGIN)))
 		return false;
 	if (writer->program(target, writer->data).status != FLASH_STATUS_DONE)
-		return usb_link_send("\xEE\xEE", 2);
+		return link->send("\xEE\xEE", 2);
 
 	uint16_t sum = 0;
 	while (length) {
@@ -151,7 +151,7 @@ static bool chaos_program(const flash_block_t *target, uint32_t address, uint32_
 		length -= size;
 	}
 	uint8_t result[] = { 2, 2, 3, 3, sum, sum >> 8, 'O', 'K' };
-	return usb_link_send(result, sizeof(result));
+	return link->send(result, sizeof(result));
 }
 
 static bool chaos_range(enum chaos_command command) {
@@ -204,7 +204,7 @@ static bool chaos_range(enum chaos_command command) {
 		} else {
 			for (uint32_t i = 0; i < size; i++)
 				checksum ^= block[i];
-			if (!writing && !usb_link_send(block, size))
+			if (!writing && !link->send(block, size))
 				return false;
 		}
 		offset += size;
@@ -215,25 +215,25 @@ static bool chaos_range(enum chaos_command command) {
 	}
 
 	if (command == CHAOS_CRC)
-		return usb_link_send(&crc, sizeof(crc));
+		return link->send(&crc, sizeof(crc));
 	if (command == CHAOS_TEST) {
 		uint8_t result = blank == 0xFF ? 0xFF : 0;
-		return usb_link_send(&result, 1);
+		return link->send(&result, 1);
 	}
 	if (writing) {
 		uint8_t expected;
 		if (!chaos_receive(&expected, 1))
 			return false;
 		if (expected != checksum)
-			return usb_link_send("\xBB\xBB", 2);
+			return link->send("\xBB\xBB", 2);
 		if (!valid)
-			return usb_link_send("\xFF\xFF", 2);
+			return link->send("\xFF\xFF", 2);
 		if (!writer)
-			return usb_link_send("\xEE\xEE", 2);
+			return link->send("\xEE\xEE", 2);
 		return chaos_program(&target, address, length);
 	}
 	uint8_t end[] = { 'O', 'K', checksum, 0 };
-	return usb_link_send(end, sizeof(end));
+	return link->send(end, sizeof(end));
 }
 
 static void chaos_reset(void) {
@@ -258,7 +258,7 @@ static bool chaos_bsl_poll(void) {
 				if (byte == 'T') {
 					bsl_state = BSL_WAIT_START;
 					chaos_progress = (struct chaos_status) { .command = CHAOS_BSL };
-					return usb_link_send("\xC0", 1);
+					return link->send("\xC0", 1);
 				}
 				if (byte != 'A')
 					bsl_state = BSL_WAIT_AT;
@@ -289,11 +289,11 @@ static bool chaos_bsl_poll(void) {
 				if (byte != bsl_checksum) {
 					chaos_progress = (struct chaos_status) { .command = CHAOS_BSL };
 					bsl_state = BSL_LENGTH_LOW;
-					return usb_link_send("\x1C", 1);
+					return link->send("\x1C", 1);
 				}
 				bsl_state = BSL_DONE;
 				chaos_progress.command = CHAOS_HELLO;
-				return usb_link_send("\xC1\xA5", 2);
+				return link->send("\xC1\xA5", 2);
 			case BSL_DONE:
 				return false;
 		}
@@ -301,7 +301,8 @@ static bool chaos_bsl_poll(void) {
 	return true;
 }
 
-void chaos_start(void (*report)(void), struct flash_writer *image) {
+void chaos_start(const struct chaos_link *transport, void (*report)(void), struct flash_writer *image) {
+	link = transport;
 	writer = image;
 	report_progress = report;
 	chaos_reset();
@@ -315,11 +316,10 @@ void chaos_start(void (*report)(void), struct flash_writer *image) {
 }
 
 bool chaos_poll(void) {
-	bool dtr = usb_link_dtr;
-	if (usb_link_poll_reset() || (bsl_state == BSL_DONE && previous_dtr && !dtr))
+	bool is_hangup = link->poll_hangup();
+	if (link->poll_reset() || (bsl_state == BSL_DONE && is_hangup))
 		chaos_reset();
-	previous_dtr = dtr;
-	if (!usb_link_configured)
+	if (!link->is_ready())
 		return true;
 	if (bsl_state != BSL_WAIT_AT && bsl_state != BSL_DONE && stopwatch_elapsed_ms(bsl_received) >= CHAOS_FRAME_MS)
 		chaos_reset();
@@ -333,7 +333,7 @@ bool chaos_poll(void) {
 		connected = true;
 		if (chaos_progress.command == CHAOS_HELLO)
 			chaos_progress = (struct chaos_status) { .command = CHAOS_PING };
-		bool ok = usb_link_send(speed_pending ? "H" : "R", 1);
+		bool ok = link->send(speed_pending ? "H" : "R", 1);
 		speed_pending = false;
 		return ok;
 	}
@@ -341,15 +341,26 @@ bool chaos_poll(void) {
 		return true;
 	switch (command) {
 		case CHAOS_SET_SPEED: {
-			uint8_t rate;
+			uint8_t code;
+			if (!chaos_receive(&code, 1))
+				return false;
+			if (code >= ARRAY_SIZE(CHAOS_SPEEDS) || !link->can_set_speed(CHAOS_SPEEDS[code]))
+				return true;
 			speed_pending = true;
-			return chaos_receive(&rate, 1) && usb_link_send("h", 1);
+			if (!link->send("h", 1))
+				return false;
+			link->set_speed(CHAOS_SPEEDS[code]);
+			return true;
 		}
 		case CHAOS_INFO:
 			chaos_progress = (struct chaos_status) { .command = CHAOS_INFO };
-			return usb_link_send(&info, sizeof(info)) && usb_link_send(&info, 0);
+			return link->send(&info, sizeof(info)) && link->send(&info, 0);
 		case CHAOS_QUIT:
-			return false;
+			if (!link->boot_baud_rate)
+				return false;
+			link->set_speed(link->boot_baud_rate);
+			chaos_reset();
+			return true;
 		case CHAOS_READ:
 		case CHAOS_TEST:
 		case CHAOS_CRC:
@@ -360,3 +371,58 @@ bool chaos_poll(void) {
 	}
 	return true;
 }
+
+static bool chaos_usb_is_ready(void) {
+	return usb_link_configured;
+}
+
+static bool chaos_usb_poll_hangup(void) {
+	static bool previous_dtr;
+	bool dtr = usb_link_dtr;
+	bool is_hangup = previous_dtr && !dtr;
+	previous_dtr = dtr;
+	return is_hangup;
+}
+
+static uint32_t chaos_usb_receive(uint8_t *data, uint32_t size) {
+	uint32_t packet;
+	if (!usb_link_has_packet(&packet) || packet > size || !usb_link_receive(data, packet))
+		return 0;
+	return packet;
+}
+
+static bool chaos_usb_can_set_speed(__attribute__((unused)) uint32_t baud_rate) {
+	return true;
+}
+
+static void chaos_usb_set_speed(__attribute__((unused)) uint32_t baud_rate) {
+}
+
+const struct chaos_link chaos_usb_link = {
+	.is_ready = chaos_usb_is_ready,
+	.poll_reset = usb_link_poll_reset,
+	.poll_hangup = chaos_usb_poll_hangup,
+	.receive = chaos_usb_receive,
+	.send = usb_link_send,
+	.can_set_speed = chaos_usb_can_set_speed,
+	.set_speed = chaos_usb_set_speed,
+};
+
+static bool chaos_serial_is_ready(void) {
+	return true;
+}
+
+static bool chaos_serial_poll_event(void) {
+	return false;
+}
+
+const struct chaos_link chaos_serial_link = {
+	.is_ready = chaos_serial_is_ready,
+	.poll_reset = chaos_serial_poll_event,
+	.poll_hangup = chaos_serial_poll_event,
+	.receive = serial_link_receive,
+	.send = serial_link_send,
+	.can_set_speed = serial_link_can_set_speed,
+	.set_speed = serial_link_set_speed,
+	.boot_baud_rate = SERIAL_LINK_BOOT_BAUD_RATE,
+};

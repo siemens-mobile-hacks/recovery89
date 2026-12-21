@@ -27,6 +27,20 @@ struct chaos_status {
 	uint32_t elapsed_ms;
 };
 
-void chaos_start(void (*report)(void), struct flash_writer *writer);
+struct chaos_link {
+	bool (*is_ready)(void);
+	bool (*poll_reset)(void);
+	bool (*poll_hangup)(void);
+	uint32_t (*receive)(uint8_t *data, uint32_t size);
+	bool (*send)(const void *data, uint32_t size);
+	bool (*can_set_speed)(uint32_t baud_rate);
+	void (*set_speed)(uint32_t baud_rate);
+	uint32_t boot_baud_rate;
+};
+
+extern const struct chaos_link chaos_usb_link;
+extern const struct chaos_link chaos_serial_link;
+
+void chaos_start(const struct chaos_link *link, void (*report)(void), struct flash_writer *writer);
 bool chaos_poll(void);
 extern struct chaos_status chaos_progress;

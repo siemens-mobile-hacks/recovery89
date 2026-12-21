@@ -11,6 +11,7 @@ import { inject } from "vitest";
 import type { UsbIpClient } from "pmb887x-bsp-host/src/UsbIpClient.ts";
 import { Screen } from "./Screen.ts";
 import { createCard, type Card } from "./card.ts";
+import { SerialPort } from "./serial.ts";
 import { writeFfsFiles, type FfsFiles } from "./ffs.ts";
 
 declare module "vitest" {
@@ -37,6 +38,7 @@ export type Boot = {
 	noFirmware?: boolean;
 	args?: string[];
 	usb?: boolean;
+	serial?: boolean;
 };
 
 function prepareFlash(image: string, output: string, boot: Boot) {
@@ -79,6 +81,7 @@ export class Recovery {
 	imei = "";
 	readonly #shots: string;
 	readonly #log = join(this.work, "qemu.log");
+	readonly #serial = join(this.work, "usart0.sock");
 	#process: ChildProcess | undefined;
 	#monitor?: Socket;
 	#output?: AsyncIterator<Buffer>;
@@ -132,6 +135,8 @@ export class Recovery {
 			this.#address = await usbAddress();
 			args.push("--accessory", "usb-cable", "--usb-ip", this.#address, "--no-usb-auto-attach", "--gsm-off");
 		}
+		if (boot.serial)
+			args.push("--serial", "unix:" + this.#serial + ",server=on,wait=off");
 		args.push("--rw", ...(boot.args ?? []));
 		const log = openSync(this.#log, "w");
 		const started = Date.now();
@@ -352,6 +357,10 @@ export class Recovery {
 		await during();
 		assert(first.spinnerChanges(await this.screen()) > 100, "Spinner stopped on " + name);
 		await this.shot(name);
+	}
+
+	serial() {
+		return SerialPort.connect(this.#serial, 15000);
 	}
 
 	async usb(mode: Mode, test: (device: UsbIpClient) => Promise<void>, exitKey?: "Back" | "Discard") {

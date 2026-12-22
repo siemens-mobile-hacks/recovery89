@@ -144,6 +144,18 @@ The phone offers one Serial Port service and accepts its connection only once th
 The pairing lasts until the mode is left; the next start shows a new PIN.
 When V_Klay quits, the phone waits for the next session; Back leaves the mode and turns Bluetooth off.
 
+## Share files via Bluetooth
+
+Browse, copy and delete files on the memory card and in the phone memory from a computer over Bluetooth.
+Pair the computer with the phone named on the screen using the PIN shown there.
+The top folder lists `SD` and `FFS`; `FFS` is the phone memory that the other modes use.
+Back closes the connection and turns Bluetooth off.
+
+| Service | RFCOMM channel | Clients |
+|---|---|---|
+| OBEX File Transfer | 2 | Dolphin's Bluetooth view, `kioclient ls obexftp://<address>/`, `obexctl` |
+| Serial Port | 1 | tools for Siemens phones, such as `@sie-js/serial`: AT commands, then OBEX after `AT^SQWE=3` and back to AT after `+++` |
+
 ## Mount Fullflash via USB
 
 ![Fullflash mounted with bootcore protection enabled](docs/screenshots/fullflash.png)

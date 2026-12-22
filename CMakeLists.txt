@@ -40,6 +40,9 @@ add_executable(recovery
 	recovery/lcd.c
 	recovery/main.c
 	recovery/multiboot.c
+	recovery/obex-files.c
+	recovery/obex-link.c
+	recovery/obex-server.c
 	recovery/panels/dcs.c
 	recovery/panels/jbt6k71.c
 	recovery/panels/l2f50333t.c

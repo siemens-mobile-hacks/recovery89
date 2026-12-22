@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { scenario, test } from "./fixture.ts";
-import { BluetoothPeer } from "./bluetooth.ts";
-import { RECOVERY, ROOT, type Recovery } from "./Recovery.ts";
+import { BluetoothPeer, readPin, SERIAL_PORT_UUID } from "./bluetooth.ts";
+import { ROOT, type Recovery } from "./Recovery.ts";
 
 const BASE = 0xA0000000;
-const RECOVERY_BASE = 0xA8100000;
 
 type Link = {
 	send(data: Buffer | string): Promise<unknown> | void;
@@ -86,14 +84,14 @@ scenario("bluetooth", () => ({ bluetooth: true }), async phone => {
 	await phone.wait("Bluetooth title", screen => screen.title("Start V-Klay via Blue", true));
 	await phone.waitText("Waiting for connection");
 	await phone.waitText(`Name  ${phone.model} Recovery`);
-	const pin = (await phone.memory(RECOVERY_BASE + symbol("bt_hci_pin"), 4)).toString();
+	const pin = await readPin(phone);
 	await phone.waitText("PIN  " + pin);
 	await phone.shot("bluetooth-waiting");
 	const peer = await BluetoothPeer.connect(phone.bluetoothAir());
 	try {
 		const address = await peer.find(`${phone.model} Recovery`);
 		await peer.pair(address, pin);
-		await peer.connectSerial(await peer.findSerialChannel());
+		await peer.connectSerial(await peer.findChannel(SERIAL_PORT_UUID));
 		const link = {
 			send: (data: Buffer | string) => peer.send(data),
 			receive: (size: number) => peer.receive(size),
@@ -114,13 +112,6 @@ scenario("bluetooth", () => ({ bluetooth: true }), async phone => {
 	await phone.stop();
 	assert(readFileSync(phone.flash).equals(flash), "Chaos writes differ from NOR");
 }, true);
-
-function symbol(name: string) {
-	const symbols = execFileSync("nm", [RECOVERY], { encoding: "utf8" }).split("\n");
-	const line = symbols.find(entry => entry.endsWith(" " + name));
-	assert(line, "No symbol " + name);
-	return parseInt(line.split(" ")[0]!, 16);
-}
 
 async function session(phone: Recovery, flash: Buffer, link: Link, options: Session) {
 	const expect = async (hex: string) => {

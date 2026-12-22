@@ -12,6 +12,8 @@
 #include "chaos.h"
 #include "bsp-image.h"
 #include "bt-hci.h"
+#include "bt-rfcomm.h"
+#include "bt-sdp.h"
 #include "elf.h"
 #include "ffs-disk.h"
 #include "ffs-volume.h"
@@ -22,6 +24,9 @@
 #include "launcher.h"
 #include "lcd.h"
 #include "multiboot.h"
+#include "obex-files.h"
+#include "obex-link.h"
+#include "obex-server.h"
 #include "pasic.h"
 #include "patching.h"
 #include "regions.h"
@@ -50,6 +55,7 @@
 #define EMERGENCY_DMAC_CHANNELS	8
 #define EMERGENCY_BOOT_INI_MAX	4096
 #define EMERGENCY_KEY_SCAN_MS	20
+#define EMERGENCY_OBEX_CHUNK		256
 
 enum emergency_menu_item {
 	EMERGENCY_MENU_REBOOT,
@@ -62,6 +68,7 @@ enum emergency_menu_item {
 	EMERGENCY_MENU_BLUETOOTH_CHAOS,
 	EMERGENCY_MENU_FULLFLASH,
 	EMERGENCY_MENU_STORAGE,
+	EMERGENCY_MENU_OBEX,
 	EMERGENCY_MENU_INFO,
 	EMERGENCY_MENU_POWER_OFF,
 };
@@ -85,6 +92,7 @@ static const char *const EMERGENCY_MENU_ITEMS[] = {
 	[EMERGENCY_MENU_BLUETOOTH_CHAOS] = "Start V-Klay via Bluetooth",
 	[EMERGENCY_MENU_FULLFLASH] = "Mount Fullflash via USB",
 	[EMERGENCY_MENU_STORAGE] = "Mount SD & FFS via USB",
+	[EMERGENCY_MENU_OBEX] = "Share files via Bluetooth",
 	[EMERGENCY_MENU_INFO] = "Phone info",
 	[EMERGENCY_MENU_POWER_OFF] = "Power off",
 };
@@ -1243,12 +1251,92 @@ static void emergency_start_bluetooth_chaos(void) {
 	ui_activity_start(title, &keys, waiting, ARRAY_SIZE(waiting));
 	char name[UI_LINE_SIZE];
 	snprintf(name, sizeof(name), "%s Recovery", emergency_get_model());
+	bt_sdp_offer_file_transfer(false);
 	if (!emergency_has_pasic || !bt_hci_start(name)) {
 		emergency_show_message(title, "Bluetooth did not start.", NULL);
 		return;
 	}
 	emergency_run_chaos(&chaos_bluetooth_link);
 	bt_hci_stop();
+}
+
+static void emergency_obex_progress(void) {
+	static const char *const ACTIVITIES[] = {
+		[OBEX_SERVER_IDLE] = "Connected",
+		[OBEX_SERVER_LISTING] = "Listing",
+		[OBEX_SERVER_SENDING] = "Sending",
+		[OBEX_SERVER_RECEIVING] = "Receiving",
+	};
+	ui_animate_spinner();
+	emergency_lines_t lines = { 0 };
+	const struct obex_server_status *status = &obex_server_status;
+	if (!bt_rfcomm_is_connected()) {
+		emergency_add_line(&lines, "Waiting for connection");
+		emergency_add_line(&lines, "Name  %s Recovery", emergency_get_model());
+		emergency_add_line(&lines, "PIN  %s", bt_hci_pin);
+		ui_activity_update(lines.pointers, lines.count);
+		return;
+	}
+	emergency_add_line(&lines, "%s", ACTIVITIES[status->activity]);
+	if (status->activity != OBEX_SERVER_IDLE) {
+		emergency_add_line(&lines, "%s", status->name);
+		if (status->total)
+			emergency_add_line(&lines, "%lu / %lu B", status->done, status->total);
+		else
+			emergency_add_line(&lines, "%lu B", status->done);
+	}
+	ui_activity_update(lines.pointers, lines.count);
+}
+
+static void emergency_serve_obex(const char *model) {
+	bool is_connected = false;
+	stopwatch_t scan = stopwatch_get();
+	while (true) {
+		uint8_t data[EMERGENCY_OBEX_CHUNK];
+		uint32_t length = bt_rfcomm_read(data, sizeof(data));
+		if (bt_rfcomm_poll_disconnect())
+			is_connected = false;
+		if (!is_connected && bt_rfcomm_is_connected()) {
+			bool has_commands = bt_rfcomm_get_channel() == BT_SDP_SERIAL_PORT_CHANNEL;
+			is_connected = obex_link_start(has_commands, model, bt_rfcomm_write);
+		}
+		if (is_connected) {
+			obex_link_receive(data, length);
+			obex_link_poll();
+		}
+		if (stopwatch_elapsed_ms(scan) < EMERGENCY_KEY_SCAN_MS)
+			continue;
+		if (ui_is_cancel_pressed())
+			break;
+		emergency_obex_progress();
+		scan = stopwatch_get();
+	}
+	obex_link_stop();
+}
+
+static void emergency_share_files(void) {
+	const char *title = EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_OBEX];
+	ui_softkeys_t keys = { .right = "Back" };
+	const char *waiting[] = { "Starting Bluetooth..." };
+	ui_activity_start(title, &keys, waiting, ARRAY_SIZE(waiting));
+	emergency_enable_card_clock();
+	bool has_card = sd_init() == SD_STATUS_OK;
+	if (!obex_files_mount(has_card)) {
+		sd_power_off();
+		emergency_show_message(title, "No memory card and no phone memory.", NULL);
+		return;
+	}
+	char name[UI_LINE_SIZE];
+	snprintf(name, sizeof(name), "%s Recovery", emergency_get_model());
+	bt_sdp_offer_file_transfer(true);
+	if (emergency_has_pasic && bt_hci_start(name)) {
+		emergency_serve_obex(emergency_get_model());
+		bt_hci_stop();
+	} else {
+		emergency_show_message(title, "Bluetooth did not start.", NULL);
+	}
+	obex_files_unmount();
+	sd_power_off();
 }
 
 static void emergency_usb(enum emergency_menu_item item) {
@@ -1458,6 +1546,9 @@ int main(void) {
 				break;
 			case EMERGENCY_MENU_BLUETOOTH_CHAOS:
 				emergency_start_bluetooth_chaos();
+				break;
+			case EMERGENCY_MENU_OBEX:
+				emergency_share_files();
 				break;
 			case EMERGENCY_MENU_CHAOS:
 			case EMERGENCY_MENU_FULLFLASH:

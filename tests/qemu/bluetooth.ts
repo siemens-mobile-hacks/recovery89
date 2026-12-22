@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { RECOVERY, type Recovery } from "./Recovery.ts";
 
+const RECOVERY_BASE = 0xA8100000;
 const SDP_PSM = 1;
 const RFCOMM_PSM = 3;
-const SERIAL_PORT_UUID = 0x1101;
+export const SERIAL_PORT_UUID = 0x1101;
+export const FILE_TRANSFER_UUID = 0x1106;
 const FRAME_SIZE = 600;
 const CREDITS = 7;
 
@@ -302,9 +305,9 @@ export class BluetoothPeer {
 		assert.equal(configured.data.readUInt16LE(4), 0, "L2CAP configuration refused");
 	}
 
-	async findSerialChannel() {
+	async findChannel(uuid: number) {
 		await this.open(SDP_PSM);
-		const pattern = Buffer.from([0x35, 0x03, 0x19, SERIAL_PORT_UUID >> 8, SERIAL_PORT_UUID & 0xFF]);
+		const pattern = Buffer.from([0x35, 0x03, 0x19, uuid >> 8, uuid & 0xFF]);
 		const range = Buffer.from([0x35, 0x05, 0x0A, 0x00, 0x00, 0xFF, 0xFF]);
 		const body = Buffer.concat([pattern, Buffer.from([0x00, 0x20]), range]);
 		let list: Buffer = Buffer.alloc(0);
@@ -401,17 +404,36 @@ export class BluetoothPeer {
 		}
 	}
 
+	async receiveSome(maximum: number, isClosed: () => boolean) {
+		await this.#until("RFCOMM data", () => this.#received.length || isClosed() ? true : undefined, 3600000);
+		const data = this.#received.subarray(0, maximum);
+		this.#received = this.#received.subarray(data.length);
+		this.#grantCredits();
+		return Buffer.from(data);
+	}
+
+	#grantCredits() {
+		if (this.#rxFrames < CREDITS / 2)
+			return;
+		const credits = this.#rxFrames;
+		this.#rxFrames = 0;
+		void this.#frame(this.#dlci, 0xEF, true, Buffer.alloc(0), credits);
+	}
+
 	async receive(size: number, timeoutMs = 60000) {
 		await this.#until(`RFCOMM ${size} bytes`, () => {
-			if (this.#rxFrames >= CREDITS / 2) {
-				const credits = this.#rxFrames;
-				this.#rxFrames = 0;
-				void this.#frame(this.#dlci, 0xEF, true, Buffer.alloc(0), credits);
-			}
+			this.#grantCredits();
 			return this.#received.length >= size ? true : undefined;
 		}, timeoutMs);
 		const data = this.#received.subarray(0, size);
 		this.#received = this.#received.subarray(size);
 		return Buffer.from(data);
 	}
+}
+
+export async function readPin(phone: Recovery) {
+	const symbols = execFileSync("nm", [RECOVERY], { encoding: "utf8" }).split("\n");
+	const line = symbols.find(entry => entry.endsWith(" bt_hci_pin"));
+	assert(line, "No bt_hci_pin symbol");
+	return (await phone.memory(RECOVERY_BASE + parseInt(line.split(" ")[0]!, 16), 4)).toString();
 }

@@ -182,7 +182,8 @@ static void bt_rfcomm_handle_data(const uint8_t *data, uint32_t length) {
 }
 
 static void bt_rfcomm_handle_sabm(uint8_t dlci) {
-	bool is_server_channel = (dlci >> 1) == BT_SDP_RFCOMM_CHANNEL;
+	uint8_t channel = dlci >> 1;
+	bool is_server_channel = channel == BT_SDP_SERIAL_PORT_CHANNEL || channel == BT_SDP_FILE_TRANSFER_CHANNEL;
 	if (dlci != 0 && (!bt_rfcomm.is_session_open || !is_server_channel || bt_rfcomm.is_connected)) {
 		bt_rfcomm_send_frame(dlci, BT_RFCOMM_DM | BT_RFCOMM_PF, true, NULL, 0, -1);
 		return;
@@ -266,6 +267,10 @@ void bt_rfcomm_receive(const uint8_t *frame, uint32_t length) {
 
 bool bt_rfcomm_is_connected(void) {
 	return bt_rfcomm.is_connected;
+}
+
+uint8_t bt_rfcomm_get_channel(void) {
+	return bt_rfcomm.dlci >> 1;
 }
 
 bool bt_rfcomm_poll_disconnect(void) {

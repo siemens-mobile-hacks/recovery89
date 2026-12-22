@@ -8,6 +8,7 @@
 		"typecheck": "tsc -p tests"
 	},
 	"devDependencies": {
+		"@sie-js/serial": "1.12.1",
 		"@sie-js/vkp": "^2.0.2",
 		"@types/node": "^26.6.3",
 		"commander": "^15.1.0",

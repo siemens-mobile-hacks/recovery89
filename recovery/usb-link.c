@@ -22,7 +22,6 @@ enum dma_state {
 
 static volatile enum dma_state dma_status;
 volatile bool usb_link_configured;
-volatile bool usb_link_dtr;
 static volatile uint32_t generation;
 static uint32_t session;
 static bool stalled;
@@ -34,7 +33,6 @@ static void (*animate_transfer)(void);
 static void usb_handle_irq(void) {
 	struct usb_cdc_status status = usb_cdc_poll();
 	usb_link_configured = status.configured;
-	usb_link_dtr = status.dtr;
 	if (generation != status.generation) {
 		generation = status.generation;
 		DMAC_CH_CONFIG(USB_DMA_CHANNEL) = 0;
@@ -227,7 +225,6 @@ void usb_link_stop(void) {
 	USB_GLOBAL_INT_ENABLE = 0;
 	USB_CFG = 0;
 	usb_link_configured = false;
-	usb_link_dtr = false;
 	animate_transfer = NULL;
 	usb_cdc_set_status(NULL, 0);
 }

@@ -6,7 +6,6 @@
 #define USB_DMA_CHUNK 2048
 
 extern volatile bool usb_link_configured;
-extern volatile bool usb_link_dtr;
 
 bool usb_link_start(uint8_t luns, void (*animate)(void));
 void usb_link_stop(void);

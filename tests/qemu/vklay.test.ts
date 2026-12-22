@@ -30,20 +30,20 @@ test("boots via BSL and reads, checks and programs NOR via Chaos", async ({ phon
 			send: (data: Buffer | string) => device.transfer(4, Buffer.from(data), 60000),
 			receive: (size: number) => device.transfer(0x83, size, 60000),
 		};
-		await device.control(0x21, 0x22, 1, 0, Buffer.alloc(0));
 		await session(phone, flash, link, {
 			infoRequest: 192,
 			speedCode: 5,
 			afterLoader: async () => {
-				await device.control(0x21, 0x22, 0, 0, Buffer.alloc(0));
-				await delay(50);
+				await link.send("Q");
+				await phone.waitText("Waiting for BSL (AT)");
 			},
 			checkStatus: async offset => {
 				const status = await device.control(0xC0, 1, 0, 0, 20);
 				assert.deepEqual([0, 4, 8, 12].map(i => status.readUInt32LE(i)), [82, BASE + offset, 1024, 1024]);
 			},
 		});
-	});
+		await phone.waitText("Waiting for BSL (AT)");
+	}, "Back");
 	await phone.stop();
 	assert(readFileSync(phone.flash).equals(flash), "Chaos writes differ from NOR");
 });

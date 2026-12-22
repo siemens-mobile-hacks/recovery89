@@ -31,12 +31,10 @@ struct chaos_link {
 	void (*poll)(void);
 	bool (*is_ready)(void);
 	bool (*poll_reset)(void);
-	bool (*poll_hangup)(void);
 	uint32_t (*receive)(uint8_t *data, uint32_t size);
 	bool (*send)(const void *data, uint32_t size);
 	bool (*can_set_speed)(uint32_t baud_rate);
 	void (*set_speed)(uint32_t baud_rate);
-	bool (*restart)(void);
 };
 
 extern const struct chaos_link chaos_usb_link;

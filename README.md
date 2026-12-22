@@ -129,6 +129,7 @@ When both files set the same key, the phone memory value wins.
 ![V-Klay checking the phone’s flash over USB](docs/screenshots/vklay.png)
 
 Use V_Klay or x65flasher to read and write the phone’s flash over USB.
+When V_Klay quits, the phone waits for the next session; Back leaves the mode.
 
 ## Start V-Klay via serial
 

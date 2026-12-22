@@ -183,7 +183,6 @@ set_source_files_properties(stub/serial-recovery.S PROPERTIES
 	OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/recovery.elf")
 
 find_program(ELF2VKP elf2vkp REQUIRED)
-add_library(erased-bootcore OBJECT patch/erased.S)
 add_executable(emergency_menu patch/patch.S)
 set_property(TARGET emergency_menu PROPERTY SUFFIX ".elf")
 add_dependencies(emergency_menu emergency-stub)
@@ -193,18 +192,22 @@ set_source_files_properties(patch/patch.S PROPERTIES
 target_link_options(emergency_menu PRIVATE -nostdlib "-T${CMAKE_CURRENT_SOURCE_DIR}/patch/patch.ld")
 set_property(TARGET emergency_menu APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patch/patch.ld")
 
-add_custom_command(
-	OUTPUT emergency_menu.vkp
-	BYPRODUCTS erased-bootcore.bin emergency-hooks.hex emergency-hooks.vkp emergency-stub-patch.hex
-	COMMAND ${ARM_OBJCOPY} -O binary $<TARGET_OBJECTS:erased-bootcore> erased-bootcore.bin
-	COMMAND ${ARM_OBJCOPY} -O ihex --only-section=.HookBC85 --only-section=.HookBC75
-		$<TARGET_FILE:emergency_menu> emergency-hooks.hex
-	COMMAND ${ARM_OBJCOPY} -O ihex --only-section=.Stub $<TARGET_FILE:emergency_menu> emergency-stub-patch.hex
-	COMMAND ${ELF2VKP} --header-from-file "${CMAKE_CURRENT_SOURCE_DIR}/patch/header.txt"
-		-i emergency-hooks.hex -o emergency-hooks.vkp
-	COMMAND ${ELF2VKP} --chunk-size 64 --header-from-file emergency-hooks.vkp
-		-f erased-bootcore.bin -i emergency-stub-patch.hex -o emergency_menu.vkp
-	DEPENDS emergency_menu erased-bootcore $<TARGET_OBJECTS:erased-bootcore> patch/header.txt
-	VERBATIM
-)
-add_custom_target(vkp ALL DEPENDS emergency_menu.vkp)
+set(BOOTCORE_PATCHES)
+foreach(BOOTCORE x85bc x75bc)
+	add_library(reference-${BOOTCORE} OBJECT patch/reference-${BOOTCORE}.S)
+	add_custom_command(
+		OUTPUT emergency_menu_${BOOTCORE}.vkp
+		BYPRODUCTS reference-${BOOTCORE}.bin emergency-${BOOTCORE}.hex
+		COMMAND ${ARM_OBJCOPY} -O binary $<TARGET_OBJECTS:reference-${BOOTCORE}> reference-${BOOTCORE}.bin
+		COMMAND ${ARM_OBJCOPY} -O ihex --only-section=.Hook_${BOOTCORE} --only-section=.Stub
+			$<TARGET_FILE:emergency_menu> emergency-${BOOTCORE}.hex
+		COMMAND ${ELF2VKP} --chunk-size 64
+			--header-from-file "${CMAKE_CURRENT_SOURCE_DIR}/patch/header-${BOOTCORE}.txt"
+			-f reference-${BOOTCORE}.bin -i emergency-${BOOTCORE}.hex -o emergency_menu_${BOOTCORE}.vkp
+		DEPENDS emergency_menu reference-${BOOTCORE} $<TARGET_OBJECTS:reference-${BOOTCORE}>
+			patch/header-${BOOTCORE}.txt
+		VERBATIM
+	)
+	list(APPEND BOOTCORE_PATCHES emergency_menu_${BOOTCORE}.vkp)
+endforeach()
+add_custom_target(vkp ALL DEPENDS ${BOOTCORE_PATCHES})

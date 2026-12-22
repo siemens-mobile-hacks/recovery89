@@ -173,22 +173,24 @@ Eject both before disconnecting.
 
 ## Installation
 
-1. Download `recovery.elf` and `emergency_menu.vkp` from the [latest release](https://github.com/siemens-mobile-hacks/recovery89/releases/latest).
+1. Download `recovery.elf` and the bootcore patch for your phone from the [latest release](https://github.com/siemens-mobile-hacks/recovery89/releases/latest).
 2. Copy `recovery.elf` to `/boot/recovery.elf` on a FAT16, FAT32 or exFAT memory card, or to `0:\System\boot\recovery.elf` in the phone memory. The S68 has no card slot and needs the phone memory.
-3. Back up the phone’s flash, then apply the bootcore patch `emergency_menu.vkp`. Stop if the flasher reports a conflict.
+3. Back up the phone’s flash, then apply the bootcore patch. Stop if the flasher reports a conflict.
 4. With the phone off, hold `*`, then press the red power key.
 
 Recovery89 starts from the memory card when the card has it, otherwise from the phone memory.
 To update Recovery89, replace `recovery.elf`. You only need to install the patch once.
 
-`emergency_menu.vkp` fits both PMB8876 bootcore families: x85bc (EL71, E71, S68, C81, M81, M72, CL61) and x75bc (S75, SL75).
-Each family calls the stub from its own address, and that address is empty in the other family.
-The patch writes both hooks without old data, so it applies to either bootcore.
-A flasher cannot undo the hooks; restore the bootcore from the backup instead.
+| Bootcore | Phones | Patch |
+|---|---|---|
+| x85bc | EL71, E71, S68, C81, M81, M72, CL61 | `emergency_menu_x85bc.vkp` |
+| x75bc | S75, SL75 | `emergency_menu_x75bc.vkp` |
+
+Each patch carries the bootcore's original code as old data: a flasher refuses the patch on another bootcore and can undo it.
 
 ## Releases
 
 1. Raise `VERSION` in `project()` in `CMakeLists.txt` and push it to `master`.
-2. The [Release](.github/workflows/release.yml) workflow builds the project and publishes `recovery.elf` and `emergency_menu.vkp` as release `vX.Y.Z`.
+2. The [Release](.github/workflows/release.yml) workflow builds the project and publishes `recovery.elf`, `emergency_menu_x85bc.vkp` and `emergency_menu_x75bc.vkp` as release `vX.Y.Z`.
 
 The workflow does nothing when the release of that version exists.

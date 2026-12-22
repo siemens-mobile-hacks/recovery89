@@ -52,7 +52,7 @@ function prepareFlash(image: string, output: string, boot: Boot) {
 	const imei = flash.toString("latin1", 0x3e410, 0x3e410 + 15);
 	assert.match(imei, /^\d{15}$/, "Expected a 15-digit IMEI in the BC85 bootcore");
 
-	const patch = vkpParse(readFileSync(join(ROOT, "build/emergency_menu.vkp"), "utf8"));
+	const patch = vkpParse(readFileSync(join(ROOT, "build/emergency_menu_x85bc.vkp"), "utf8"));
 	assert(patch.valid && patch.writes.length, patch.errors.join("\n") || "Empty recovery patch");
 	for (const write of patch.writes) {
 		const current = flash.subarray(write.addr, write.addr + write.size);

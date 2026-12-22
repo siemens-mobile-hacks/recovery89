@@ -1,0 +1,7 @@
+.arm
+.text
+.org 0x40, 0xFF
+firmware_check:
+.org 0x88, 0xFF
+	bl	firmware_check
+.org 0x40000, 0xFF

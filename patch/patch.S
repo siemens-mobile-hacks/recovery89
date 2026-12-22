@@ -1,10 +1,10 @@
     .syntax unified
     .arm
 
-    .section .text.HookBC85,"ax",%progbits
+    .section .text.Hook_x85bc,"ax",%progbits
     bl EmergencyStub
 
-    .section .text.HookBC75,"ax",%progbits
+    .section .text.Hook_x75bc,"ax",%progbits
     bl EmergencyStub
 
     .section .text.Stub,"ax",%progbits

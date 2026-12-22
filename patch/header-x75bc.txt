@@ -1,0 +1,2 @@
+; Emergency recovery loader for the Siemens PMB8876 bootcore x75bc (S75, SL75)
+; Hold * and switch the phone on: runs boot/recovery.elf from the memory card or System/boot/recovery.elf from the phone memory

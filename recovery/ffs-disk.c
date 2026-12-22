@@ -3,6 +3,7 @@
 #include "fat-boot.h"
 
 #include <ff.h>
+#include <pmb887x.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +14,10 @@
 #define FFS_PREFIX "1:/FFS_0"
 #define FFS_ROOT_LEN (sizeof(FFS_PREFIX) - 1)
 #define FFS_MAX_SECTORS 131072
-#define FFS_CACHE_SECTORS 4864
+#define FFS_MAX_SLOTS UINT16_MAX
 #define FFS_CLUSTER_SECTORS 4
 #define FFS_MAX_FILES 4096
+#define FFS_INITIAL_FILES 64
 
 struct ffs_cluster {
 	uint16_t file;
@@ -24,22 +26,25 @@ struct ffs_cluster {
 
 struct ffs_map {
 	uint32_t count;
-	uint16_t files[FFS_MAX_FILES];
-	struct ffs_cluster clusters[FFS_MAX_SECTORS / FFS_CLUSTER_SECTORS];
+	uint16_t *files;
+	struct ffs_cluster *clusters;
 };
 
 struct ffs_disk_state {
 	struct ffs_map maps[2];
-	sieffs_file_t handles[FFS_MAX_FILES];
-	uint16_t free_handles[FFS_MAX_FILES];
-	bool used_handles[FFS_MAX_FILES];
-	bool directories[FFS_MAX_SECTORS / FFS_CLUSTER_SECTORS];
-	bool changed[FFS_MAX_FILES];
-	bool overwritten[FFS_MAX_FILES];
-	uint32_t saved_sectors[FFS_CACHE_SECTORS];
-	uint16_t sector_map[FFS_MAX_SECTORS];
-	uint16_t free_slots[FFS_CACHE_SECTORS];
-	uint8_t cache[FFS_CACHE_SECTORS][MSC_SECTOR_SIZE];
+	uint32_t clusters;
+	bool *directories;
+	uint16_t *sector_map;
+	uint32_t file_capacity;
+	sieffs_file_t *handles;
+	uint16_t *free_handles;
+	bool *used_handles;
+	bool *changed;
+	bool *overwritten;
+	uint32_t slot_capacity;
+	uint8_t (*cache)[MSC_SECTOR_SIZE];
+	uint16_t *free_slots;
+	uint32_t *saved_sectors;
 };
 
 static struct ffs_disk_state *state;
@@ -58,6 +63,63 @@ static FIL file;
 static bool dirty;
 static uint8_t buffer[4096];
 uint32_t ffs_sector_count;
+
+static bool ffs_resize(void **items, uint32_t count, uint32_t item_size) {
+	void *resized = realloc(*items, (size_t) count * item_size);
+	if (!resized)
+		return false;
+	*items = resized;
+	return true;
+}
+
+static bool ffs_resize_slots(uint32_t capacity) {
+	return ffs_resize((void **) &state->cache, capacity, MSC_SECTOR_SIZE) &&
+		ffs_resize((void **) &state->free_slots, capacity, sizeof(state->free_slots[0])) &&
+		ffs_resize((void **) &state->saved_sectors, capacity, sizeof(state->saved_sectors[0]));
+}
+
+static bool ffs_reserve_slots(uint32_t needed) {
+	if (needed <= free_slots)
+		return true;
+	uint32_t limit = MIN(ffs_sector_count, FFS_MAX_SLOTS);
+	uint32_t added = needed - free_slots;
+	if (added > limit - state->slot_capacity)
+		return false;
+	uint32_t capacity = MIN(MAX(state->slot_capacity * 2, state->slot_capacity + added), limit);
+	if (!ffs_resize_slots(capacity)) {
+		capacity = state->slot_capacity + added;
+		if (!ffs_resize_slots(capacity))
+			return false;
+	}
+	memmove(&state->free_slots[capacity - state->slot_capacity], state->free_slots,
+		free_slots * sizeof(state->free_slots[0]));
+	for (uint32_t i = 0; i < capacity - state->slot_capacity; i++)
+		state->free_slots[i] = state->slot_capacity + i + 1;
+	free_slots += capacity - state->slot_capacity;
+	state->slot_capacity = capacity;
+	return true;
+}
+
+static bool ffs_grow_files(void) {
+	if (state->file_capacity == FFS_MAX_FILES)
+		return false;
+	uint32_t capacity = MIN(MAX(state->file_capacity * 2, FFS_INITIAL_FILES), FFS_MAX_FILES);
+	bool is_resized = ffs_resize((void **) &state->handles, capacity, sizeof(state->handles[0])) &&
+		ffs_resize((void **) &state->free_handles, capacity, sizeof(state->free_handles[0])) &&
+		ffs_resize((void **) &state->used_handles, capacity, sizeof(state->used_handles[0])) &&
+		ffs_resize((void **) &state->changed, capacity, sizeof(state->changed[0])) &&
+		ffs_resize((void **) &state->overwritten, capacity, sizeof(state->overwritten[0])) &&
+		ffs_resize((void **) &state->maps[0].files, capacity, sizeof(state->maps[0].files[0])) &&
+		ffs_resize((void **) &state->maps[1].files, capacity, sizeof(state->maps[1].files[0]));
+	if (!is_resized)
+		return false;
+	for (uint32_t i = state->file_capacity; i < capacity; i++) {
+		state->free_handles[free_handles++] = i;
+		state->overwritten[i] = false;
+	}
+	state->file_capacity = capacity;
+	return true;
+}
 
 static sieffs_file_t *ffs_sector_source(uint32_t sector, uint32_t *offset) {
 	uint32_t index = sector - data_sector;
@@ -105,7 +167,7 @@ bool ffs_disk_write(uint32_t sector, uint32_t count, const void *data) {
 	uint32_t needed = 0;
 	for (uint32_t i = 0; i < count; i++)
 		needed += !state->sector_map[sector + i];
-	if (needed > free_slots)
+	if (!ffs_reserve_slots(needed))
 		return false;
 	for (uint32_t i = 0; i < count; i++) {
 		uint16_t *slot = &state->sector_map[sector + i];
@@ -118,7 +180,7 @@ bool ffs_disk_write(uint32_t sector, uint32_t count, const void *data) {
 }
 
 static bool ffs_take_handle(uint16_t *handle) {
-	if (!free_handles)
+	if (!free_handles && !ffs_grow_files())
 		return false;
 	*handle = state->free_handles[--free_handles];
 	memset(&state->handles[*handle], 0, sizeof(state->handles[0]));
@@ -126,11 +188,11 @@ static bool ffs_take_handle(uint16_t *handle) {
 }
 
 static void ffs_collect_free_handles(void) {
-	memset(state->used_handles, 0, sizeof(state->used_handles));
+	memset(state->used_handles, 0, state->file_capacity * sizeof(state->used_handles[0]));
 	for (uint32_t i = 0; i < current->count; i++)
 		state->used_handles[current->files[i]] = true;
 	free_handles = 0;
-	for (uint32_t i = 0; i < FFS_MAX_FILES; i++) {
+	for (uint32_t i = 0; i < state->file_capacity; i++) {
 		if (!state->used_handles[i])
 			state->free_handles[free_handles++] = i;
 	}
@@ -362,25 +424,37 @@ static bool ffs_plan_file(sieffs_volume_t *vol, bool exists) {
 	return true;
 }
 
+static bool ffs_is_source_preserved(uint32_t index) {
+	struct ffs_cluster old = current->clusters[index];
+	if (!old.file)
+		return false;
+	struct ffs_cluster next = pending->clusters[index];
+	if (state->directories[index])
+		return true;
+	if (!next.file || !state->overwritten[old.file - 1])
+		return false;
+	return !ffs_same_source(old, &state->handles[pending->files[next.file - 1]], next.offset);
+}
+
 static bool ffs_preserve_sources(void) {
+	uint32_t needed = 0;
+	for (uint32_t i = 0; i < fs.n_fatent - 2; i++) {
+		if (!ffs_is_source_preserved(i))
+			continue;
+		uint32_t first = data_sector + i * FFS_CLUSTER_SECTORS;
+		for (uint32_t sector = first; sector < first + FFS_CLUSTER_SECTORS; sector++)
+			needed += !state->sector_map[sector];
+	}
+	if (!ffs_reserve_slots(needed))
+		return false;
 	uint32_t count = 0;
 	for (uint32_t i = 0; i < fs.n_fatent - 2; i++) {
-		struct ffs_cluster old = current->clusters[i];
-		if (!old.file)
+		if (!ffs_is_source_preserved(i))
 			continue;
-		struct ffs_cluster next = pending->clusters[i];
-		if (!state->directories[i]) {
-			if (!next.file || !state->overwritten[old.file - 1])
-				continue;
-			if (ffs_same_source(old, &state->handles[pending->files[next.file - 1]], next.offset))
-				continue;
-		}
 		uint32_t first = data_sector + i * FFS_CLUSTER_SECTORS;
 		for (uint32_t sector = first; sector < first + FFS_CLUSTER_SECTORS; sector++) {
 			if (state->sector_map[sector])
 				continue;
-			if (count == free_slots)
-				return false;
 			uint16_t slot = state->free_slots[free_slots - count - 1];
 			if (!ffs_read_sector(sector, state->cache[slot - 1]))
 				return false;
@@ -543,10 +617,11 @@ static bool ffs_sync(void) {
 		return false;
 	bool ok = f_mount(&fs, "1:", 1) == FR_OK && fs.fs_type == FS_FAT16 && fs.database == data_sector;
 	if (ok) {
-		memset(pending, 0, sizeof(*pending));
+		pending->count = 0;
+		memset(pending->clusters, 0, state->clusters * sizeof(pending->clusters[0]));
 		ffs_collect_free_handles();
-		memset(state->directories, 0, sizeof(state->directories));
-		memset(state->overwritten, 0, sizeof(state->overwritten));
+		memset(state->directories, 0, state->clusters * sizeof(state->directories[0]));
+		memset(state->overwritten, 0, state->file_capacity * sizeof(state->overwritten[0]));
 		ok = ffs_validate_roots() && ffs_import(false) && ffs_preserve_sources() && ffs_import(true);
 	}
 	f_mount(NULL, "1:", 0);
@@ -590,27 +665,48 @@ static bool ffs_export(const char *label) {
 }
 
 void ffs_disk_stop(void) {
-	free(state);
+	if (state) {
+		for (uint32_t i = 0; i < ARRAY_SIZE(state->maps); i++) {
+			free(state->maps[i].files);
+			free(state->maps[i].clusters);
+		}
+		free(state->directories);
+		free(state->sector_map);
+		free(state->handles);
+		free(state->free_handles);
+		free(state->used_handles);
+		free(state->changed);
+		free(state->overwritten);
+		free(state->cache);
+		free(state->free_slots);
+		free(state->saved_sectors);
+		free(state);
+	}
 	state = NULL;
 	ffs_volume_release();
+}
+
+static bool ffs_allocate_sectors(void) {
+	state->clusters = (ffs_sector_count + FFS_CLUSTER_SECTORS - 1) / FFS_CLUSTER_SECTORS;
+	state->sector_map = calloc(ffs_sector_count, sizeof(state->sector_map[0]));
+	state->directories = calloc(state->clusters, sizeof(state->directories[0]));
+	for (uint32_t i = 0; i < ARRAY_SIZE(state->maps); i++)
+		state->maps[i].clusters = calloc(state->clusters, sizeof(state->maps[i].clusters[0]));
+	return state->sector_map && state->directories && state->maps[0].clusters && state->maps[1].clusters;
 }
 
 struct msc_disk ffs_disk_init(sieffs_layout_t layout, flash_program_t program, const char *label) {
 	struct msc_disk disk = { .name = label };
 	ffs_disk_stop();
-	state = malloc(sizeof(*state));
+	state = calloc(1, sizeof(*state));
 	if (!state)
 		return disk;
 	current = &state->maps[0];
 	pending = &state->maps[1];
-	memset(current, 0, sizeof(*current));
-	free_slots = FFS_CACHE_SECTORS;
-	for (uint32_t i = 0; i < free_slots; i++)
-		state->free_slots[i] = i + 1;
-	ffs_collect_free_handles();
+	free_slots = 0;
+	free_handles = 0;
 	data_sector = 0;
 	ffs_sector_count = 0;
-	memset(state->sector_map, 0, sizeof(state->sector_map));
 	if (!ffs_volume_mount(layout, program))
 		return disk;
 
@@ -625,7 +721,7 @@ struct msc_disk ffs_disk_init(sieffs_layout_t layout, flash_program_t program, c
 		sieffs_statvfs(&part->volume, &total, NULL);
 		ffs_sector_count += total / MSC_SECTOR_SIZE;
 	}
-	if (!ffs_sector_count || ffs_sector_count > FFS_MAX_SECTORS)
+	if (!ffs_sector_count || ffs_sector_count > FFS_MAX_SECTORS || !ffs_allocate_sectors())
 		return disk;
 	bool ok = ffs_export(label);
 	f_mount(NULL, "1:", 0);

@@ -6,9 +6,8 @@
 #include "test.h"
 #include "patching.h"
 #include "sd.h"
-#include "workspace.h"
 
-union recovery_workspace workspace;
+static vkp_patch_t patch_storage;
 
 #define IMAGE_OFFSET 0x1000000
 
@@ -103,8 +102,8 @@ static void test_patch(void) {
 	assert(storage_create("patches", "test.vkp", &file));
 	assert(storage_write(&file, text, length) && storage_reopen_read(&file));
 	vkp_reader_t reader = { .read = read_file, .context = &file, .length = length };
-	vkp_patch_t *patch = &workspace.ffs.patch;
-	assert(vkp_parse(&reader, patch) && storage_close(&file));
+	vkp_patch_t *patch = &patch_storage;
+	assert(vkp_parse(&reader, patch) && storage_close(&file) && patching_prepare(patch));
 
 	cancel_at = first.size;
 	flashing_result_t result = patching_execute(patch, PATCHING_APPLY, progress, change_flash_before_verify);
@@ -116,6 +115,7 @@ static void test_patch(void) {
 	assert(flash_block_write(&first, image).status == FLASH_STATUS_DONE);
 	result = patching_execute(patch, PATCHING_APPLY, progress, change_flash_before_verify);
 	test_check("VKP readback detects corruption", result.outcome == FLASHING_MD5_MISMATCH);
+	patching_release();
 }
 
 static void test_patch_limits(void) {
@@ -128,7 +128,7 @@ static void test_patch_limits(void) {
 	assert(storage_create("patches", "large.vkp", &file));
 	assert(storage_write(&file, text, sizeof(text)) && storage_reopen_read(&file));
 	vkp_reader_t reader = { .read = read_file, .context = &file, .length = VKP_MAX_WRITES * length };
-	vkp_patch_t *patch = &workspace.ffs.patch;
+	vkp_patch_t *patch = &patch_storage;
 	assert(vkp_parse(&reader, patch) && patch->count == VKP_MAX_WRITES);
 	reader.length += length;
 	assert(!vkp_parse(&reader, patch) && patch->error == VKP_ERROR_TOO_BIG);
@@ -141,8 +141,8 @@ void run_tests(void) {
 	assert(sd_init() == SD_STATUS_OK && storage_mount(STORAGE_DRIVE_CARD, true));
 	char label[STORAGE_NAME_MAX];
 	assert(f_getlabel("", label, NULL) == FR_OK && !strcmp(label, "RECOVERY"));
-	const flash_chip_t *chip = flashing_mount();
-	assert(chip && flash_get_block(FLASH_SPACE_MAIN, chip->address + IMAGE_OFFSET, &first));
+	const flashing_flash_t *flash = flashing_mount();
+	assert(flash && flash_get_block(FLASH_SPACE_MAIN, flash->address + IMAGE_OFFSET, &first));
 	flash_block_t second;
 	assert(flash_get_block(FLASH_SPACE_MAIN, first.address + first.size, &second));
 	assert(first.size == second.size && first.size <= FLASH_MAX_BLOCK_SIZE);

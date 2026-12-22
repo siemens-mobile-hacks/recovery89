@@ -21,6 +21,8 @@ struct patching_check_t {
 	bool is_bootcore_changed;
 };
 
+bool patching_prepare(const vkp_patch_t *patch);
+void patching_release(void);
 void patching_check(const vkp_patch_t *patch, enum patching_direction direction, patching_check_t *check);
 flashing_result_t patching_execute(
 	const vkp_patch_t *patch,

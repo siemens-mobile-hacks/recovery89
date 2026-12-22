@@ -8,9 +8,8 @@
 #include "flash-ebu.h"
 #include "fat-boot.h"
 #include "ffs-disk.h"
-#include "workspace.h"
+#include "ffs-volume.h"
 
-union recovery_workspace workspace;
 
 #ifdef BOARD_SIEMENS_S75
 static const sieffs_layout_t LAYOUT = SIEFFS_LAYOUT_SGOLD2;
@@ -145,8 +144,8 @@ static void test_deferred_size(void) {
 static void test_full_partition(void) {
 	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
 	uint32_t free_bytes;
-	assert(workspace.ffs.partitions[1].flash.nblocks);
-	sieffs_statvfs(&workspace.ffs.partitions[1].volume, NULL, &free_bytes);
+	assert(ffs_partitions[1].flash.nblocks);
+	sieffs_statvfs(&ffs_partitions[1].volume, NULL, &free_bytes);
 
 	FATFS fs;
 	FIL file;
@@ -161,7 +160,7 @@ static void test_full_partition(void) {
 static void test_split_block(void) {
 	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
 	assert(disk.write);
-	struct ffs_partition *part = &workspace.ffs.partitions[0];
+	struct ffs_partition *part = &ffs_partitions[0];
 	sieffs_flash_t *flash = &part->flash;
 	static uint8_t bytes[128 * 1024];
 	assert(flash->block_size == sizeof(bytes));

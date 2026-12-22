@@ -7,9 +7,7 @@
 #include "fat.h"
 #include "sd.h"
 #include "storage.h"
-#include "workspace.h"
 
-union recovery_workspace workspace;
 
 struct elf_fixture {
 	uint8_t ident[16];

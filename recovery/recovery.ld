@@ -74,6 +74,8 @@ SECTIONS {
 		_stack_und = _stack_abt - 0x400;
 		_stack_svc = _stack_und - 0x400;
 		_stack_sys = _stack_svc - 0x400;
+		. = ALIGN(32);
+		_heap_start = .;
 	}
 
 	/DISCARD/ : { *(.eh_frame) *(.ARM.exidx*) *(.ARM.extab*) *(.interp) *(.noinit*) *(.signature) }

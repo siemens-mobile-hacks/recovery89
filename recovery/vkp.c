@@ -1,12 +1,14 @@
 #include "vkp.h"
 
 #include <pmb887x.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define VKP_MAX_HEX_NUMBER_DIGITS	8
 #define VKP_MAX_BINARY_DIGITS		32
 #define VKP_MAX_NUMBER_BYTES		8
 #define VKP_MAX_ASCII_ESCAPE		0x7E
+#define VKP_INITIAL_CAPACITY		1024
 #define VKP_UTF8_BOM				"\xEF\xBB\xBF"
 #define VKP_WINDOW_SIZE				(64 * 1024)
 
@@ -193,10 +195,32 @@ static bool vkp_finish_line(vkp_parser_t *parser) {
 	return vkp_is_expression_end(parser) || vkp_fail(parser, VKP_ERROR_SYNTAX);
 }
 
-static bool vkp_emit(vkp_parser_t *parser, uint8_t byte) {
-	if (parser->patch->data_size == VKP_MAX_DATA)
+static bool vkp_reserve(
+	vkp_parser_t *parser,
+	void **items,
+	uint32_t *capacity,
+	uint32_t count,
+	uint32_t item_size,
+	uint32_t limit
+) {
+	if (count < *capacity)
+		return true;
+	if (count == limit)
 		return vkp_fail(parser, VKP_ERROR_TOO_BIG);
-	parser->patch->data[parser->patch->data_size++] = byte;
+	uint32_t grown = MIN(MAX(*capacity * 2, VKP_INITIAL_CAPACITY), limit);
+	void *resized = realloc(*items, (size_t) grown * item_size);
+	if (!resized)
+		return vkp_fail(parser, VKP_ERROR_NO_MEMORY);
+	*items = resized;
+	*capacity = grown;
+	return true;
+}
+
+static bool vkp_emit(vkp_parser_t *parser, uint8_t byte) {
+	vkp_patch_t *patch = parser->patch;
+	if (!vkp_reserve(parser, (void **) &patch->data, &patch->data_capacity, patch->data_size, 1, VKP_MAX_DATA))
+		return false;
+	patch->data[patch->data_size++] = byte;
 	return true;
 }
 
@@ -471,8 +495,10 @@ static bool vkp_parse_hex_value(vkp_parser_t *parser, uint32_t *value) {
 
 static bool vkp_add_write(vkp_parser_t *parser, uint32_t address, const vkp_group_t *groups, uint32_t count) {
 	vkp_patch_t *patch = parser->patch;
-	if (patch->count == VKP_MAX_WRITES)
-		return vkp_fail(parser, VKP_ERROR_TOO_BIG);
+	if (!vkp_reserve(parser, (void **) &patch->writes, &patch->write_capacity, patch->count, sizeof(vkp_write_t),
+		VKP_MAX_WRITES)) {
+		return false;
+	}
 
 	const vkp_group_t *new_data = &groups[count - 1];
 	vkp_write_t *write = &patch->writes[patch->count];
@@ -630,10 +656,7 @@ bool vkp_parse(const vkp_reader_t *reader, vkp_patch_t *patch) {
 		.is_undoable = true,
 		.patch = patch,
 	};
-	patch->count = 0;
-	patch->data_size = 0;
-	patch->error = VKP_ERROR_NONE;
-	patch->error_line = 0;
+	vkp_free(patch);
 	if (!vkp_check_utf8(reader, &parser.is_utf8))
 		return vkp_fail(&parser, VKP_ERROR_READ);
 	if (parser.is_utf8 && vkp_starts_with(&parser, VKP_UTF8_BOM))
@@ -656,6 +679,12 @@ bool vkp_parse(const vkp_reader_t *reader, vkp_patch_t *patch) {
 	return patch->count != 0 || vkp_fail(&parser, VKP_ERROR_EMPTY);
 }
 
+void vkp_free(vkp_patch_t *patch) {
+	free(patch->writes);
+	free(patch->data);
+	*patch = (vkp_patch_t) { .error = VKP_ERROR_NONE };
+}
+
 const char *vkp_get_error_name(enum vkp_error error) {
 	switch (error) {
 		case VKP_ERROR_NONE:
@@ -676,6 +705,8 @@ const char *vkp_get_error_name(enum vkp_error error) {
 			return "unknown pragma";
 		case VKP_ERROR_TOO_BIG:
 			return "patch is too big";
+		case VKP_ERROR_NO_MEMORY:
+			return "not enough memory";
 		case VKP_ERROR_EMPTY:
 			return "no patch data";
 		case VKP_ERROR_READ:

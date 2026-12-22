@@ -34,7 +34,6 @@
 #include "ui.h"
 #include "usb-link.h"
 #include "vkp.h"
-#include "workspace.h"
 #include "watchdog.h"
 
 #define EMERGENCY_MAX_FILES		128
@@ -97,7 +96,6 @@ static uint32_t emergency_boot_addrsel0;
 static const struct chaos_link *emergency_chaos_link;
 static storage_entry_t emergency_entries[EMERGENCY_MAX_FILES];
 static storage_file_t emergency_file;
-union recovery_workspace workspace;
 static region_t emergency_regions[REGION_MAX_COUNT];
 static uint32_t emergency_region_count;
 static region_t emergency_image_regions[REGION_MAX_COUNT];
@@ -919,8 +917,7 @@ static void emergency_backup_flash(void) {
 	ui_show_text("Backup", lines.pointers, lines.count);
 }
 
-static bool emergency_load_patch(storage_file_t *file) {
-	vkp_patch_t *patch = &workspace.ffs.patch;
+static bool emergency_load_patch(storage_file_t *file, vkp_patch_t *patch) {
 	vkp_reader_t reader = { .read = emergency_read_file, .context = file, .length = storage_get_size(file) };
 	ui_show_spinner();
 	if (vkp_parse(&reader, patch))
@@ -934,6 +931,7 @@ static bool emergency_load_patch(storage_file_t *file) {
 
 static bool emergency_choose_patch_direction(
 	const char *name,
+	const vkp_patch_t *patch,
 	const patching_check_t *apply,
 	const patching_check_t *revert,
 	enum patching_direction *direction
@@ -954,7 +952,6 @@ static bool emergency_choose_patch_direction(
 			apply->conflicts, apply->conflict_address, apply->conflict_line);
 	}
 
-	const vkp_patch_t *patch = &workspace.ffs.patch;
 	uint32_t bytes = 0;
 	for (uint32_t i = 0; i < patch->count; i++)
 		bytes += patch->writes[i].size;
@@ -973,35 +970,41 @@ static bool emergency_confirm_patch(const char *name, const patching_check_t *ch
 	return ui_confirm(name, lines, ARRAY_SIZE(lines), is_apply ? "Apply" : "Revert");
 }
 
-static void emergency_apply_patch(void) {
-	if (!emergency_prepare_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_PATCH], false))
-		return;
-
-	storage_file_t *file = emergency_select_file(".vkp");
-	bool is_loaded = file && emergency_load_patch(file);
-	if (file)
-		storage_close(file);
-	storage_unmount();
-	if (!is_loaded)
-		return;
-
-	const vkp_patch_t *patch = &workspace.ffs.patch;
+static void emergency_run_patch(const char *name, const vkp_patch_t *patch) {
 	patching_check_t apply;
 	patching_check_t revert;
 	patching_check(patch, PATCHING_APPLY, &apply);
 	patching_check(patch, PATCHING_REVERT, &revert);
 
 	enum patching_direction direction;
-	if (!emergency_choose_patch_direction(file->name, &apply, &revert, &direction))
+	if (!emergency_choose_patch_direction(name, patch, &apply, &revert, &direction))
 		return;
 	const patching_check_t *check = direction == PATCHING_APPLY ? &apply : &revert;
-	if (!emergency_confirm_patch(file->name, check, direction))
+	if (!emergency_confirm_patch(name, check, direction))
 		return;
 
-	ui_progress_start(direction == PATCHING_APPLY ? "Apply patch" : "Revert patch", file->name, true);
+	ui_progress_start(direction == PATCHING_APPLY ? "Apply patch" : "Revert patch", name, true);
 	flashing_result_t result = patching_execute(patch, direction, emergency_show_progress,
 		emergency_start_flash_verification);
 	emergency_show_flashing_result(direction == PATCHING_APPLY ? "Apply patch" : "Revert patch", &result);
+}
+
+static void emergency_apply_patch(void) {
+	if (!emergency_prepare_storage(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_PATCH], false))
+		return;
+
+	storage_file_t *file = emergency_select_file(".vkp");
+	vkp_patch_t patch = { .count = 0 };
+	bool is_loaded = file && emergency_load_patch(file, &patch);
+	if (file)
+		storage_close(file);
+	storage_unmount();
+	if (is_loaded && patching_prepare(&patch))
+		emergency_run_patch(file->name, &patch);
+	else if (is_loaded)
+		emergency_show_message(file->name, "Not enough memory.", NULL);
+	patching_release();
+	vkp_free(&patch);
 }
 
 static bool emergency_get_program_span(
@@ -1200,11 +1203,18 @@ static void emergency_chaos_progress(void) {
 	ui_activity_update(lines.pointers, lines.count);
 }
 
+static struct flash_writer *emergency_create_flash_writer(void) {
+	struct flash_writer *writer = malloc(sizeof(*writer));
+	if (writer)
+		writer->program = flash_block_write;
+	return writer;
+}
+
 static void emergency_run_chaos(const struct chaos_link *link) {
 	flashing_mount();
-	workspace.flash.program = flash_block_write;
+	struct flash_writer *writer = emergency_create_flash_writer();
 	emergency_chaos_link = link;
-	chaos_start(link, emergency_chaos_progress, &workspace.flash);
+	chaos_start(link, emergency_chaos_progress, writer);
 	stopwatch_t scan = stopwatch_get();
 	while (chaos_poll()) {
 		if (stopwatch_elapsed_ms(scan) < EMERGENCY_KEY_SCAN_MS)
@@ -1214,6 +1224,7 @@ static void emergency_run_chaos(const struct chaos_link *link) {
 		emergency_chaos_progress();
 		scan = stopwatch_get();
 	}
+	free(writer);
 }
 
 static void emergency_start_serial_chaos(void) {
@@ -1258,6 +1269,14 @@ static void emergency_usb(enum emergency_menu_item item) {
 		emergency_show_message(title, "USB requires a 48 MHz clock.", NULL);
 		return;
 	}
+	struct flash_writer *writer = NULL;
+	if (item != EMERGENCY_MENU_STORAGE) {
+		writer = emergency_create_flash_writer();
+		if (!writer) {
+			emergency_show_message(title, "Not enough memory.", NULL);
+			return;
+		}
+	}
 	CGU_CON2 = (CGU_CON2 & ~CGU_CON2_CLK48M_CLKSEL) | CGU_CON2_CLK48M_CLKSEL_PHASE4;
 	CGU_CON3 = (CGU_CON3 & ~CGU_CON3_CLK48M_CLKDIV) | CGU_CON3_CLK48M_CLKDIV_DIV2;
 
@@ -1284,19 +1303,17 @@ static void emergency_usb(enum emergency_menu_item item) {
 	} else if (item == EMERGENCY_MENU_FULLFLASH) {
 		function = "Fullflash";
 		fullflash_reader_t reader = { .read = emergency_read_phone, .size = flash ? flash->size : 0 };
-		workspace.flash.program = flash_block_write;
 		struct flash_disk_config config = {
 			.label = model,
 			.regions = emergency_regions,
 			.region_count = flash ? regions_scan(flash, &reader, emergency_regions) : 0,
-			.writer = &workspace.flash,
+			.writer = writer,
 			.write_bootcore = write_bootcore,
 		};
 		disks[count++] = flash_disk_init(&config);
 	} else {
-		workspace.flash.program = flash_block_write;
 		emergency_chaos_link = &chaos_usb_link;
-		chaos_start(&chaos_usb_link, emergency_chaos_progress, &workspace.flash);
+		chaos_start(&chaos_usb_link, emergency_chaos_progress, writer);
 		usb_cdc_set_status(&chaos_progress, sizeof(chaos_progress));
 	}
 	snprintf(product, sizeof(product), "%s %s", model, function);
@@ -1357,13 +1374,16 @@ static void emergency_usb(enum emergency_menu_item item) {
 	}
 	usb_link_stop();
 	usb_set_identity(NULL);
+	free(writer);
 	GPIO_PIN(GPIO_SERIAL_EN) = serial_pin;
 	if (saved_supply)
 		i2c_smbus_write_byte(D1094XX_I2C_ADDR, D1094XX_SUPPLY_ENABLE_2, supply);
 	CGU_CON2 = (CGU_CON2 & ~CGU_CON2_CLK48M_CLKSEL) | clock_source;
 	CGU_CON3 = (CGU_CON3 & ~CGU_CON3_CLK48M_CLKDIV) | divider;
-	if (item == EMERGENCY_MENU_STORAGE)
+	if (item == EMERGENCY_MENU_STORAGE) {
+		ffs_disk_stop();
 		sd_power_off();
+	}
 	if (!connected)
 		emergency_show_message(title, "USB connection failed.", NULL);
 }

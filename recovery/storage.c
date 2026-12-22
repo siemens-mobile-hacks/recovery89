@@ -9,7 +9,6 @@
 #include "ffs-volume.h"
 #include "flashing.h"
 #include "sd.h"
-#include "workspace.h"
 
 #define STORAGE_FFS_PATH_MAX	(STORAGE_PATH_MAX + 1)
 #define STORAGE_HIDDEN_ATTRIBUTES	(SIEFFS_ATTR_HIDDEN | SIEFFS_ATTR_SYSTEM)
@@ -20,7 +19,6 @@ _Static_assert(AM_HID == SIEFFS_ATTR_HIDDEN && AM_SYS == SIEFFS_ATTR_SYSTEM && A
 static FATFS storage_volume;
 static enum storage_drive storage_drive;
 static uint8_t storage_piece[4096];
-static sieffs_volume_t *const storage_ffs = &workspace.ffs.partitions[0].volume;
 
 bool storage_mount(enum storage_drive drive, bool is_writable) {
 	storage_drive = drive;
@@ -28,7 +26,10 @@ bool storage_mount(enum storage_drive drive, bool is_writable) {
 		return f_mount(&storage_volume, "", 1) == FR_OK;
 	if (!flashing_mount() || !ffs_volume_mount(BOARD_FFS_LAYOUT, is_writable ? flash_block_write : NULL))
 		return false;
-	return workspace.ffs.partitions[0].flash.nblocks != 0;
+	if (ffs_partitions[0].flash.nblocks != 0)
+		return true;
+	ffs_volume_release();
+	return false;
 }
 
 bool storage_unmount(void) {
@@ -129,7 +130,7 @@ static uint32_t storage_list_ffs(
 	sieffs_dir_t handle;
 	uint32_t count = 0;
 	snprintf(path, sizeof(path), "/%s", dir);
-	if (sieffs_opendir(storage_ffs, path, &handle))
+	if (sieffs_opendir(&ffs_partitions[0].volume, path, &handle))
 		return 0;
 	while (count < max_entries && sieffs_readdir(&handle, &entry) == 1) {
 		if (storage_add_entry(&entries[count], dir, entry.name, entry.attributes, entry.size, extensions))
@@ -156,7 +157,7 @@ static bool storage_open_read(storage_file_t *file) {
 
 	char path[STORAGE_FFS_PATH_MAX];
 	snprintf(path, sizeof(path), "/%s", file->path);
-	return sieffs_open(storage_ffs, path, SIEFFS_O_RDONLY, NULL, &file->ffs) == SIEFFS_OK;
+	return sieffs_open(&ffs_partitions[0].volume, path, SIEFFS_O_RDONLY, NULL, &file->ffs) == SIEFFS_OK;
 }
 
 bool storage_open(const storage_entry_t *entry, storage_file_t *file) {
@@ -194,13 +195,13 @@ bool storage_read(storage_file_t *file, uint32_t offset, void *buffer, uint32_t 
 static bool storage_create_ffs(const char *dir, storage_file_t *file) {
 	char path[STORAGE_FFS_PATH_MAX];
 	snprintf(path, sizeof(path), "/%s", dir);
-	int made = sieffs_mkdir(storage_ffs, path);
+	int made = sieffs_mkdir(&ffs_partitions[0].volume, path);
 	if (made != SIEFFS_OK && made != SIEFFS_ERR_EXIST)
 		return false;
 
 	snprintf(path, sizeof(path), "/%s", file->path);
 	int flags = SIEFFS_O_WRONLY | SIEFFS_O_CREAT | SIEFFS_O_EXCL;
-	return sieffs_open(storage_ffs, path, flags, storage_piece, &file->ffs) == SIEFFS_OK;
+	return sieffs_open(&ffs_partitions[0].volume, path, flags, storage_piece, &file->ffs) == SIEFFS_OK;
 }
 
 bool storage_create(const char *dir, const char *name, storage_file_t *file) {
@@ -243,5 +244,5 @@ bool storage_remove(storage_file_t *file) {
 
 	char path[STORAGE_FFS_PATH_MAX];
 	snprintf(path, sizeof(path), "/%s", file->path);
-	return sieffs_unlink(storage_ffs, path) == SIEFFS_OK && ffs_volume_commit();
+	return sieffs_unlink(&ffs_partitions[0].volume, path) == SIEFFS_OK && ffs_volume_commit();
 }

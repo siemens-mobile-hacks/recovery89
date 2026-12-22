@@ -1,7 +1,7 @@
 #include "ffs-volume.h"
-#include "workspace.h"
 
 #include <common/flash/flash.h>
+#include <stdlib.h>
 #include <string.h>
 
 const char ffs_volume_names[FFS_VOLUMES][8] = { "FFS_0", "FFS_1", "FFS_2" };
@@ -17,6 +17,8 @@ static struct ffs_staged_block {
 	uint32_t dirtied;
 } staged[FFS_STAGED_BLOCKS];
 static uint32_t staged_clock;
+static uint8_t (*staged_data)[FLASH_MAX_BLOCK_SIZE];
+struct ffs_partition *ffs_partitions;
 
 static struct ffs_staged_block *ffs_find_staged(uint32_t address) {
 	for (uint32_t i = 0; i < FFS_STAGED_BLOCKS; i++) {
@@ -27,7 +29,7 @@ static struct ffs_staged_block *ffs_find_staged(uint32_t address) {
 }
 
 static uint8_t *ffs_get_staged_data(const struct ffs_staged_block *block) {
-	return workspace.ffs.staged_blocks[block - staged];
+	return staged_data[block - staged];
 }
 
 static int ffs_read(sieffs_flash_t *flash, uint32_t offset, void *data, uint32_t size) {
@@ -139,7 +141,7 @@ static int ffs_erase(sieffs_flash_t *flash, uint32_t index) {
 
 static bool ffs_discover(sieffs_layout_t layout) {
 	for (uint32_t i = 0; i < FFS_VOLUMES; i++) {
-		struct ffs_partition *part = &workspace.ffs.partitions[i];
+		struct ffs_partition *part = &ffs_partitions[i];
 		part->flash = (sieffs_flash_t) {
 			.ctx = part, .read = ffs_read, .program = ffs_program, .erase = ffs_erase,
 		};
@@ -157,9 +159,9 @@ static bool ffs_discover(sieffs_layout_t layout) {
 			for (uint32_t j = 0; j < FFS_VOLUMES; j++) {
 				if (memcmp(name, ffs_volume_names[j], sizeof(name)))
 					continue;
-				struct ffs_partition *part = &workspace.ffs.partitions[j];
+				struct ffs_partition *part = &ffs_partitions[j];
 				sieffs_flash_t *flash = &part->flash;
-				if (flash->nblocks == FFS_MAX_BLOCKS || block.size > sizeof(workspace.ffs.staged_blocks[0]))
+				if (flash->nblocks == FFS_MAX_BLOCKS || block.size > FLASH_MAX_BLOCK_SIZE)
 					return false;
 				if (!flash->nblocks)
 					flash->block_size = block.size;
@@ -184,14 +186,26 @@ static bool ffs_discover(sieffs_layout_t layout) {
 	return true;
 }
 
+void ffs_volume_release(void) {
+	free(ffs_partitions);
+	free(staged_data);
+	ffs_partitions = NULL;
+	staged_data = NULL;
+}
+
 bool ffs_volume_mount(sieffs_layout_t layout, flash_program_t program) {
+	ffs_volume_release();
 	program_block = program;
 	memset(staged, 0, sizeof(staged));
-	memset(workspace.ffs.partitions, 0, sizeof(workspace.ffs.partitions));
-	if (!ffs_discover(layout))
+	ffs_partitions = calloc(FFS_VOLUMES, sizeof(ffs_partitions[0]));
+	if (program)
+		staged_data = malloc(FFS_STAGED_BLOCKS * sizeof(staged_data[0]));
+	if (!ffs_partitions || (program && !staged_data) || !ffs_discover(layout)) {
+		ffs_volume_release();
 		return false;
+	}
 	for (uint32_t i = 0; i < FFS_VOLUMES; i++) {
-		struct ffs_partition *part = &workspace.ffs.partitions[i];
+		struct ffs_partition *part = &ffs_partitions[i];
 		if (!part->flash.nblocks)
 			continue;
 		sieffs_config_t config = {
@@ -205,27 +219,35 @@ bool ffs_volume_mount(sieffs_layout_t layout, flash_program_t program) {
 			.id_limit = ID_LIMITS[layout][i],
 			.readonly = program == NULL,
 		};
-		if (sieffs_mount(&part->volume, &part->flash, &config) || !sieffs_formatted(&part->volume))
+		if (sieffs_mount(&part->volume, &part->flash, &config) || !sieffs_formatted(&part->volume)) {
+			ffs_volume_release();
 			return false;
+		}
 	}
 	return true;
 }
 
 bool ffs_volume_unmount(void) {
+	if (!ffs_partitions)
+		return true;
 	bool is_flushed = true;
 	for (uint32_t i = 0; i < FFS_VOLUMES; i++) {
-		struct ffs_partition *part = &workspace.ffs.partitions[i];
+		struct ffs_partition *part = &ffs_partitions[i];
 		if (part->flash.nblocks && sieffs_unmount(&part->volume))
 			is_flushed = false;
 	}
-	return ffs_volume_commit() && is_flushed;
+	bool is_committed = ffs_volume_commit();
+	ffs_volume_release();
+	return is_committed && is_flushed;
 }
 
 bool ffs_volume_overlaps(uint32_t address, uint32_t size) {
+	if (!ffs_partitions)
+		return false;
 	for (uint32_t i = 0; i < FFS_VOLUMES; i++) {
-		const sieffs_flash_t *flash = &workspace.ffs.partitions[i].flash;
+		const sieffs_flash_t *flash = &ffs_partitions[i].flash;
 		for (uint32_t j = 0; j < flash->nblocks; j++) {
-			uint32_t block = workspace.ffs.partitions[i].addresses[j];
+			uint32_t block = ffs_partitions[i].addresses[j];
 			if (block < address + size && address < block + flash->block_size)
 				return true;
 		}

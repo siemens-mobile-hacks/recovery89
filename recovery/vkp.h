@@ -16,6 +16,7 @@ enum vkp_error {
 	VKP_ERROR_OLD_SHORTER,
 	VKP_ERROR_PRAGMA,
 	VKP_ERROR_TOO_BIG,
+	VKP_ERROR_NO_MEMORY,
 	VKP_ERROR_EMPTY,
 	VKP_ERROR_READ,
 };
@@ -41,13 +42,16 @@ struct vkp_write_t {
 };
 
 struct vkp_patch_t {
-	vkp_write_t writes[VKP_MAX_WRITES];
+	vkp_write_t *writes;
 	uint32_t count;
-	uint8_t data[VKP_MAX_DATA];
+	uint32_t write_capacity;
+	uint8_t *data;
 	uint32_t data_size;
+	uint32_t data_capacity;
 	enum vkp_error error;
 	uint32_t error_line;
 };
 
 bool vkp_parse(const vkp_reader_t *reader, vkp_patch_t *patch);
+void vkp_free(vkp_patch_t *patch);
 const char *vkp_get_error_name(enum vkp_error error);

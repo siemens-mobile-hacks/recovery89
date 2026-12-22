@@ -1,5 +1,4 @@
 #include "patching.h"
-#include "workspace.h"
 
 #include <pmb887x.h>
 #include <stdlib.h>
@@ -10,7 +9,13 @@
 #define PATCHING_ALL_WRITES		UINT32_MAX
 #define PATCHING_NO_WRITE		UINT32_MAX
 
-static struct patching_workspace *const patching_scratch = &workspace.patching;
+struct patching_scratch {
+	uint32_t *order;
+	bool *is_changed;
+	uint8_t *block;
+};
+
+static struct patching_scratch patching_scratch;
 static const vkp_patch_t *patching_patch;
 static uint32_t patching_max_size;
 static bool patching_has_overlaps;
@@ -29,15 +34,15 @@ static void patching_sort(const vkp_patch_t *patch) {
 	patching_patch = patch;
 	patching_max_size = 0;
 	for (uint32_t i = 0; i < patch->count; i++) {
-		patching_scratch->order[i] = i;
+		patching_scratch.order[i] = i;
 		patching_max_size = MAX(patching_max_size, patch->writes[i].size);
 	}
-	qsort(patching_scratch->order, patch->count, sizeof(patching_scratch->order[0]), patching_compare_address);
+	qsort(patching_scratch.order, patch->count, sizeof(patching_scratch.order[0]), patching_compare_address);
 
 	patching_has_overlaps = false;
 	uint32_t end = 0;
 	for (uint32_t i = 0; i < patch->count; i++) {
-		const vkp_write_t *write = &patch->writes[patching_scratch->order[i]];
+		const vkp_write_t *write = &patch->writes[patching_scratch.order[i]];
 		patching_has_overlaps |= write->address < end;
 		end = MAX(end, write->address + write->size);
 	}
@@ -49,7 +54,7 @@ static uint32_t patching_find_first(uint32_t address) {
 	uint32_t start = address > patching_max_size ? address - patching_max_size : 0;
 	while (low < high) {
 		uint32_t middle = (low + high) / 2;
-		if (patching_patch->writes[patching_scratch->order[middle]].address < start) {
+		if (patching_patch->writes[patching_scratch.order[middle]].address < start) {
 			low = middle + 1;
 		} else {
 			high = middle;
@@ -67,7 +72,7 @@ static bool patching_comes_after(uint32_t index, uint32_t other, enum patching_d
 static bool patching_is_overlay(uint32_t index, uint32_t start, uint32_t current, enum patching_direction direction) {
 	const vkp_write_t *write = &patching_patch->writes[index];
 	bool is_earlier = current == PATCHING_ALL_WRITES || patching_comes_after(current, index, direction);
-	return write->address + write->size > start && is_earlier && patching_scratch->is_changed[index];
+	return write->address + write->size > start && is_earlier && patching_scratch.is_changed[index];
 }
 
 static const uint8_t *patching_get_replacement(const vkp_write_t *write, enum patching_direction direction) {
@@ -98,7 +103,7 @@ static void patching_overlay_disjoint(
 	enum patching_direction direction
 ) {
 	for (uint32_t i = patching_find_first(start); i < patching_patch->count; i++) {
-		uint32_t index = patching_scratch->order[i];
+		uint32_t index = patching_scratch.order[i];
 		if (patching_patch->writes[index].address >= end)
 			break;
 		if (patching_is_overlay(index, start, current, direction))
@@ -117,7 +122,7 @@ static void patching_overlay_in_order(
 	for (uint32_t previous = PATCHING_NO_WRITE;;) {
 		uint32_t next = PATCHING_NO_WRITE;
 		for (uint32_t i = first; i < patching_patch->count; i++) {
-			uint32_t index = patching_scratch->order[i];
+			uint32_t index = patching_scratch.order[i];
 			if (patching_patch->writes[index].address >= end)
 				break;
 			if (!patching_is_overlay(index, start, current, direction))
@@ -152,11 +157,11 @@ static void patching_overlay(
 
 static bool patching_has_changes(uint32_t start, uint32_t end) {
 	for (uint32_t i = patching_find_first(start); i < patching_patch->count; i++) {
-		uint32_t index = patching_scratch->order[i];
+		uint32_t index = patching_scratch.order[i];
 		const vkp_write_t *write = &patching_patch->writes[index];
 		if (write->address >= end)
 			return false;
-		if (write->address + write->size > start && patching_scratch->is_changed[index])
+		if (write->address + write->size > start && patching_scratch.is_changed[index])
 			return true;
 	}
 	return false;
@@ -197,7 +202,7 @@ static void patching_check_write(
 ) {
 	const vkp_write_t *write = &patching_patch->writes[index];
 	bool is_apply = direction == PATCHING_APPLY;
-	patching_scratch->is_changed[index] = false;
+	patching_scratch.is_changed[index] = false;
 	if (!is_apply && !write->is_undoable)
 		return;
 
@@ -220,7 +225,7 @@ static void patching_check_write(
 		return;
 	}
 
-	patching_scratch->is_changed[index] = true;
+	patching_scratch.is_changed[index] = true;
 	check->changes++;
 	check->is_bootcore_changed |= write->address < PATCHING_BOOTCORE_SIZE;
 }
@@ -244,8 +249,8 @@ static bool patching_measure_blocks(const flashing_flash_t *flash, uint32_t *tot
 	*total = 0;
 	uint32_t block_end = 0;
 	for (uint32_t i = 0; i < patching_patch->count; i++) {
-		uint32_t index = patching_scratch->order[i];
-		if (!patching_scratch->is_changed[index])
+		uint32_t index = patching_scratch.order[i];
+		if (!patching_scratch.is_changed[index])
 			continue;
 		const vkp_write_t *write = &patching_patch->writes[index];
 		uint32_t address = MAX(write->address, block_end);
@@ -292,13 +297,13 @@ static flashing_result_t patching_process_blocks(
 				.flash = { .address = block.address },
 			};
 		}
-		memcpy(patching_scratch->block, (const void *) block.address, block.size);
+		memcpy(patching_scratch.block, (const void *) block.address, block.size);
 		if (!verify)
-			patching_overlay(patching_scratch->block, start, offset, PATCHING_ALL_WRITES, direction);
-		md5_update(&md5, patching_scratch->block, block.size);
+			patching_overlay(patching_scratch.block, start, offset, PATCHING_ALL_WRITES, direction);
+		md5_update(&md5, patching_scratch.block, block.size);
 
 		if (!verify) {
-			flash_result_t result = flash_block_write(&block, patching_scratch->block);
+			flash_result_t result = flash_block_write(&block, patching_scratch.block);
 			if (result.status != FLASH_STATUS_DONE)
 				return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = result };
 		}
@@ -308,6 +313,24 @@ static flashing_result_t patching_process_blocks(
 	md5_finish(&md5, digest);
 	progress(end_address, done, total);
 	return (flashing_result_t) { .outcome = FLASHING_DONE };
+}
+
+bool patching_prepare(const vkp_patch_t *patch) {
+	patching_release();
+	patching_scratch.order = malloc(patch->count * sizeof(patching_scratch.order[0]));
+	patching_scratch.is_changed = malloc(patch->count * sizeof(patching_scratch.is_changed[0]));
+	patching_scratch.block = malloc(FLASH_MAX_BLOCK_SIZE);
+	if (patching_scratch.order && patching_scratch.is_changed && patching_scratch.block)
+		return true;
+	patching_release();
+	return false;
+}
+
+void patching_release(void) {
+	free(patching_scratch.order);
+	free(patching_scratch.is_changed);
+	free(patching_scratch.block);
+	patching_scratch = (struct patching_scratch) { NULL };
 }
 
 flashing_result_t patching_execute(

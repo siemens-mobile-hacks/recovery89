@@ -35,6 +35,7 @@ add_executable(recovery
 	recovery/flashing.c
 	recovery/font.c
 	recovery/fullflash.c
+	recovery/heap.c
 	recovery/launcher-image.S
 	recovery/lcd.c
 	recovery/main.c

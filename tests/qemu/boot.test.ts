@@ -63,11 +63,13 @@ async function info(phone: Recovery, override: boolean) {
 	if (model == "S68")
 		assert.deepEqual([menu.width, menu.height], [132, 176]);
 	const items = new Set(["Reboot system now", "Restore flash", "Backup flash", "Apply patch (VKP)", "Run ELF",
-		"Phone info", "Power off", "Mount Fullflash via USB", "Mount SD & FFS via USB", "Start V-Klay via USB"]);
+		"Phone info", "Power off", "Mount Fullflash via USB", "Mount SD & FFS via USB", "Start V-Klay via USB",
+		"Start V-Klay via serial", "Start V-Klay via Bluetooth", "Share files via Bluetooth"]);
+	const limit = items.size + 10;
 	let presses = 0;
-	for (let screen = menu; items.size && presses < items.size + 10; presses++) {
+	for (let screen = menu; items.size && presses < limit; presses++) {
 		for (const item of items) {
-			if (screen.contains(item))
+			if (screen.contains(item) || screen.selected(item, false))
 				items.delete(item);
 		}
 		await phone.press("Down", 200);

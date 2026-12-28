@@ -3,10 +3,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
-import { prepareFlash, ROOT, STUB, type Recovery } from "./Recovery.ts";
+import { prepareFlash, STUB, type Recovery } from "./Recovery.ts";
 import { image, scenario } from "./fixture.ts";
 
-const bootScreen = join(ROOT, "../patches/patches/EL71v45/10773-BS_SM_Black_EL71sw45_fixed2.vkp");
 const start = 0x500000;
 
 test("vkp", () => {
@@ -24,16 +23,17 @@ test("vkp", () => {
 });
 
 scenario("vkp-conflict", () => {
-	const original = readFileSync(bootScreen, "latin1");
-	const conflict = original.replace("05C233A: 00 01", "05C233A: 02 01");
-	return { card: { files: { "10773.vkp": bootScreen, "conflict.vkp": Buffer.from(conflict, "latin1") } } };
+	const flash = readFileSync(image);
+	const clean = makePatch(flash).text;
+	flash[start + 0x100]! ^= 1;
+	return { card: { files: { "clean.vkp": clean, "conflict.vkp": makePatch(flash).text } } };
 }, async phone => {
-	const original = await openPatch(phone, "10773.vkp");
-	assert(original.contains("4743") && original.contains("can be applied") && original.softkey("Apply"));
+	const original = await openPatch(phone, "clean.vkp");
+	assert(original.contains("can be applied") && original.softkey("Apply"));
 	await phone.press("Back");
 
 	const screen = await openPatch(phone, "conflict.vkp");
-	assert(screen.contains("cannot be applied") && screen.contains("A05C233A, line 23."));
+	assert(screen.contains("cannot be applied") && screen.contains("A0500100, line 5."));
 	assert(!screen.softkey("Apply") && !screen.softkey("Revert"));
 });
 

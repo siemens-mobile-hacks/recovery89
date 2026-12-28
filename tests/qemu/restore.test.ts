@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { FFS_RECOVERY, RECOVERY, type Recovery } from "./Recovery.ts";
-import { DUMPS, image, model, scenario } from "./fixture.ts";
+import { image, model, scenario } from "./fixture.ts";
 import { BLOCK, regions } from "./regions.ts";
 import type { Card } from "./card.ts";
 import { verifyBackups } from "./backup.ts";
@@ -22,7 +22,7 @@ scenario("sdhc", () => ({
 	await phone.waitScreen("el71.bin", phone.imei, 60);
 });
 
-scenario("e71-warning", () => ({ card: { ...fat32, files: { [file]: DUMPS.EL71 } } }), async phone => {
+scenario("e71-warning", () => ({ card: { ...fat32, files: { [file]: otherPhone() } } }), async phone => {
 	await browser(phone);
 	await phone.select(file);
 	const screen = await phone.waitTitle(file, 60);
@@ -194,6 +194,13 @@ async function clearField(phone: Recovery) {
 
 function addressData() {
 	return Buffer.from(Array.from({ length: 100 }, (_, i) => (i * 7 + 1) & 255));
+}
+
+function otherPhone() {
+	const bytes = readFileSync(image);
+	bytes.write("EL71\0", 0x8fc70);
+	bytes.write("490154203237518", 0x3e410);
+	return bytes;
 }
 
 function modified() {

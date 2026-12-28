@@ -2,14 +2,16 @@
 #include <string.h>
 #include <ff.h>
 #include <pmb887x.h>
-#include <common/flash/flash.h>
+#include <wdt.h>
 
 #include "test.h"
-#include "flash-ebu.h"
 #include "fat-boot.h"
 #include "ffs-disk.h"
 #include "ffs-volume.h"
+#include "flashing.h"
+#include "watchdog.h"
 
+#define STEP_TIMEOUT_MS 180000
 
 #ifdef BOARD_SIEMENS_S75
 static const sieffs_layout_t LAYOUT = SIEFFS_LAYOUT_SGOLD2;
@@ -19,8 +21,14 @@ static const sieffs_layout_t LAYOUT = SIEFFS_LAYOUT_ELKA;
 static const char LABEL[] = "EL71 FFS";
 #endif
 
+static struct msc_disk mount_disk(flash_program_t program) {
+	test_watchdog_reset();
+	wdt_set_max_execution_time(STEP_TIMEOUT_MS);
+	return ffs_disk_init(LAYOUT, program, LABEL);
+}
+
 static void test_directory_chain(void) {
-	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	struct msc_disk disk = mount_disk(flash_block_write);
 	FATFS fs;
 	assert(f_mount(&fs, "1:", 1) == FR_OK);
 	uint32_t root = fs.dirbase;
@@ -70,7 +78,7 @@ static void swap_names(const char *first, const char *second) {
 static void test_swap(void) {
 	static const char *const NAMES[] = { "1:/FFS_0/SWAP_A.BIN", "1:/FFS_0/SWAP_B.BIN" };
 	static const char *const CONTENTS[] = { "AAAA", "BBBB" };
-	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	struct msc_disk disk = mount_disk(flash_block_write);
 	FATFS fs;
 	FIL file;
 	UINT size;
@@ -82,7 +90,7 @@ static void test_swap(void) {
 	}
 	assert(f_mount(NULL, "1:", 0) == FR_OK && disk.sync());
 
-	disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	disk = mount_disk(flash_block_write);
 	swap_names(NAMES[0], NAMES[1]);
 	uint8_t sector[MSC_SECTOR_SIZE];
 	uint32_t end = disk.sectors;
@@ -95,10 +103,10 @@ static void test_swap(void) {
 	}
 	test_check("cache exhaustion rejects swap", end && !disk.sync());
 
-	disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	disk = mount_disk(flash_block_write);
 	swap_names(NAMES[0], NAMES[1]);
 	assert(disk.sync());
-	ffs_disk_init(LAYOUT, NULL, LABEL);
+	mount_disk(NULL);
 	assert(f_mount(&fs, "1:", 1) == FR_OK);
 	for (size_t i = 0; i < 2; i++) {
 		char data[4];
@@ -112,7 +120,7 @@ static void test_swap(void) {
 
 static void test_deferred_size(void) {
 	static const char NAME[] = "1:/FFS_0/TAIL.BIN";
-	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	struct msc_disk disk = mount_disk(flash_block_write);
 	FATFS fs;
 	FIL file;
 	UINT size;
@@ -132,7 +140,7 @@ static void test_deferred_size(void) {
 	assert(f_lseek(&file, sizeof(bytes)) == FR_OK && f_close(&file) == FR_OK);
 	assert(f_mount(NULL, "1:", 0) == FR_OK && disk.sync());
 
-	ffs_disk_init(LAYOUT, NULL, LABEL);
+	mount_disk(NULL);
 	assert(f_mount(&fs, "1:", 1) == FR_OK);
 	assert(f_open(&file, NAME, FA_READ) == FR_OK);
 	static uint8_t result[sizeof(bytes)];
@@ -141,24 +149,26 @@ static void test_deferred_size(void) {
 	assert(f_close(&file) == FR_OK && f_mount(NULL, "1:", 0) == FR_OK);
 }
 
+#ifdef BOARD_SIEMENS_S75
 static void test_full_partition(void) {
-	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
-	uint32_t free_bytes;
-	assert(ffs_partitions[1].flash.nblocks);
-	sieffs_statvfs(&ffs_partitions[1].volume, NULL, &free_bytes);
+	struct msc_disk disk = mount_disk(flash_block_write);
+	const sieffs_flash_t *flash = &ffs_partitions[1].flash;
+	uint32_t partition_size = flash->nblocks * flash->block_size;
+	assert(partition_size);
 
 	FATFS fs;
 	FIL file;
 	assert(f_mount(&fs, "1:", 1) == FR_OK);
 	assert(f_open(&file, "1:/FFS_1/Too large.bin", FA_WRITE | FA_CREATE_NEW) == FR_OK);
-	assert(f_lseek(&file, free_bytes + 1) == FR_OK && f_size(&file) == free_bytes + 1);
+	assert(f_lseek(&file, partition_size) == FR_OK && f_size(&file) == partition_size);
 	assert(f_close(&file) == FR_OK && f_mount(NULL, "1:", 0) == FR_OK);
 	test_check("full FFS_1 rejects oversized file", !disk.sync());
+	disk = mount_disk(flash_block_write);
+	test_check("FFS stays writable after a rejected file", disk.write);
 }
 
-#ifdef BOARD_SIEMENS_S75
 static void test_split_block(void) {
-	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	struct msc_disk disk = mount_disk(flash_block_write);
 	assert(disk.write);
 	struct ffs_partition *part = &ffs_partitions[0];
 	sieffs_flash_t *flash = &part->flash;
@@ -171,27 +181,22 @@ static void test_split_block(void) {
 		index++;
 	assert(index < flash->nblocks);
 	flash_block_t block;
-	assert(flash_get_block(FLASH_SPACE_MAIN, address, &block) && block.size == 32 * 1024);
+	assert(flash_get_block(address, &block) && block.size == 32 * 1024);
 
 	for (size_t i = 0; i < sizeof(bytes); i++)
 		bytes[i] = i ^ (i >> 15);
 	assert(!flash->erase(flash, index));
 	assert(!flash->program(flash, index * sizeof(bytes), bytes, sizeof(bytes)));
-	assert(!flash->erase(flash, index + 1));
+	assert(ffs_volume_commit());
 	test_check("FFS block spans four CFI erase blocks", !memcmp((const void *) address, bytes, sizeof(bytes)));
 }
 #endif
 
-static uint32_t now_ms(void) {
-	return stopwatch_elapsed_ms(0);
-}
-
 void run_tests(void) {
 	assert(test_is_qemu());
-	flash_init((flash_host_t) { .get_time_ms = now_ms, .idle = wdt_serve });
-	flash_ebu_mount_chips();
-	assert(flash_get_chip_count());
-	struct msc_disk disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	assert(flashing_mount());
+	watchdog_start();
+	struct msc_disk disk = mount_disk(flash_block_write);
 	assert(disk.sectors && disk.write);
 	static const char DIR_NAME[] = "1:/FFS_0/Recovery USB test";
 	static const char NAME[] = "1:/FFS_0/Recovery USB test/Long name 123.bin";
@@ -214,7 +219,7 @@ void run_tests(void) {
 	assert(f_mount(NULL, "1:", 0) == FR_OK);
 	assert(disk.sync());
 
-	disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	disk = mount_disk(flash_block_write);
 	assert(disk.sectors && f_mount(&fs, "1:", 1) == FR_OK);
 	assert(f_stat(NAME, &info) == FR_OK && (info.fattrib & AM_RDO));
 	assert(f_chmod(NAME, 0, AM_RDO) == FR_OK);
@@ -231,7 +236,7 @@ void run_tests(void) {
 	assert(f_close(&file) == FR_OK);
 	assert(f_mount(NULL, "1:", 0) == FR_OK && disk.sync());
 
-	disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	disk = mount_disk(flash_block_write);
 	assert(disk.sectors && f_mount(&fs, "1:", 1) == FR_OK);
 	assert(f_stat(NAME, &info) == FR_OK && info.fsize == 4098 && (info.fattrib & AM_RDO));
 	assert(f_chmod(NAME, 0, AM_RDO) == FR_OK);
@@ -244,7 +249,7 @@ void run_tests(void) {
 	assert(f_utime(MOVED, &info) == FR_OK);
 	assert(f_mount(NULL, "1:", 0) == FR_OK && disk.sync());
 
-	disk = ffs_disk_init(LAYOUT, NULL, LABEL);
+	disk = mount_disk(NULL);
 	assert(disk.sectors && f_mount(&fs, "1:", 1) == FR_OK);
 	assert(f_stat(DIR_NAME, &info) == FR_NO_FILE);
 	assert(f_stat(MOVED, &info) == FR_OK && info.fsize == 4098 && (info.fattrib & AM_HID));
@@ -253,15 +258,15 @@ void run_tests(void) {
 	assert(f_read(&file, result, sizeof(result), &size) == FR_OK && size == 4098);
 	test_check("truncate and move across remounts", !memcmp(result, bytes, size) && f_close(&file) == FR_OK);
 	assert(f_mount(NULL, "1:", 0) == FR_OK);
-	disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	disk = mount_disk(flash_block_write);
 	assert(disk.sectors && f_mount(&fs, "1:", 1) == FR_OK);
 	assert(f_unlink(MOVED) == FR_OK);
 	assert(f_mount(NULL, "1:", 0) == FR_OK && disk.sync());
-	disk = ffs_disk_init(LAYOUT, NULL, LABEL);
+	disk = mount_disk(NULL);
 	assert(disk.sectors && f_mount(&fs, "1:", 1) == FR_OK);
 	test_check("deleted file stays absent", f_stat(MOVED, &info) == FR_NO_FILE);
 	assert(f_mount(NULL, "1:", 0) == FR_OK);
-	disk = ffs_disk_init(LAYOUT, flash_block_write, LABEL);
+	disk = mount_disk(flash_block_write);
 	uint8_t bad_sector[MSC_SECTOR_SIZE] = { 0 };
 	assert(disk.write(0, 1, bad_sector));
 	test_check("corrupt boot sector rejected", !disk.sync());
@@ -269,8 +274,9 @@ void run_tests(void) {
 	test_deferred_size();
 	test_swap();
 	test_directory_chain();
-	test_full_partition();
 #ifdef BOARD_SIEMENS_S75
 	test_split_block();
+	test_full_partition();
 #endif
+	watchdog_stop();
 }

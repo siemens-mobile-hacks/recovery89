@@ -625,8 +625,10 @@ static bool ffs_sync(void) {
 		ok = ffs_validate_roots() && ffs_import(false) && ffs_preserve_sources() && ffs_import(true);
 	}
 	f_mount(NULL, "1:", 0);
-	if (!ok)
+	if (!ok) {
+		ffs_volume_commit();
 		return false;
+	}
 
 	ffs_publish_map();
 	dirty = false;

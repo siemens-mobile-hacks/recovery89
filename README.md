@@ -139,7 +139,8 @@ When V_Klay quits, the phone waits for the next session at 115200; Back leaves t
 
 ## Start V-Klay via Bluetooth
 
-Pair the computer with the phone named “EL71 Recovery” (or the phone’s model) using the PIN on the screen.
+Pair the computer with the phone named “EL71 Recovery” (or the phone’s model).
+The phone then asks for the PIN: press OK to use the PIN on the screen, or type the PIN the computer shows.
 Then open the computer’s Bluetooth serial port for the phone in V_Klay.
 The phone offers one Serial Port service and accepts its connection only once the link is encrypted.
 The pairing lasts until the mode is left; the next start shows a new PIN.
@@ -148,7 +149,7 @@ When V_Klay quits, the phone waits for the next session; Back leaves the mode an
 ## Share files via Bluetooth
 
 Browse, copy and delete files on the memory card and in the phone memory from a computer over Bluetooth.
-Pair the computer with the phone named on the screen using the PIN shown there.
+Pair the computer with the phone named on the screen; the PIN works as in [V-Klay via Bluetooth](#start-v-klay-via-bluetooth).
 The top folder lists `SD` and `FFS`; `FFS` is the phone memory that the other modes use.
 Back closes the connection and turns Bluetooth off.
 

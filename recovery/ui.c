@@ -27,6 +27,7 @@
 #define UI_SPRITE_MAX_SCALE		2
 #define UI_SINE_ONE				4096
 #define UI_MULTITAP_MS			1000
+#define UI_EDIT_POLL_MS			1
 
 static const uint16_t UI_COLOR_BACKGROUND = 0xFFFF;
 static const uint16_t UI_COLOR_TEXT = 0x0000;
@@ -651,12 +652,21 @@ static void ui_draw_field(uint32_t line, const char *text) {
 	ui_draw_band(ui_get_line_y(line), ui.line_height, UI_COLOR_SELECTION, &span, 1);
 }
 
-bool ui_edit_hex(const char *title, const char *const *lines, uint32_t count, char *text, uint32_t size) {
+bool ui_edit_text(
+	const char *title,
+	const char *const *lines,
+	uint32_t count,
+	char *text,
+	uint32_t size,
+	enum ui_text_kind kind,
+	bool (*poll)(void)
+) {
 	ui_softkeys_t softkeys = { .left = "OK" };
 	ui_draw_frame(title, &softkeys);
 	uint32_t total = MIN(ui_wrap_lines(lines, count), ui.content_lines - 2);
 	ui_draw_wrapped(0, total);
-	ui_draw_text_line(total + 1, "2: A B C, 3: D E F", ui_content_text);
+	if (kind == UI_TEXT_HEX)
+		ui_draw_text_line(total + 1, "2: A B C, 3: D E F", ui_content_text);
 
 	uint32_t length = strlen(text);
 	enum keypad_key tapped_key = KEYPAD_KEY_0;
@@ -668,7 +678,11 @@ bool ui_edit_hex(const char *title, const char *const *lines, uint32_t count, ch
 		ui_draw_softkeys(&softkeys);
 		ui_draw_field(total, text);
 
-		enum keypad_key key = ui_wait_key();
+		enum keypad_key key;
+		while (!ui_poll_key(UI_EDIT_POLL_MS, &key)) {
+			if (poll && !poll())
+				return false;
+		}
 		if (key == KEYPAD_KEY_SOFT_LEFT || key == KEYPAD_KEY_CENTER)
 			return true;
 		if (key == KEYPAD_KEY_SOFT_RIGHT) {
@@ -682,7 +696,8 @@ bool ui_edit_hex(const char *title, const char *const *lines, uint32_t count, ch
 			continue;
 
 		const char *characters = UI_HEX_KEY_CHARACTERS[key - KEYPAD_KEY_0];
-		bool is_same_tap = is_tapping && key == tapped_key && stopwatch_elapsed_ms(tapped) < UI_MULTITAP_MS;
+		bool is_same_tap = kind == UI_TEXT_HEX && is_tapping && key == tapped_key &&
+			stopwatch_elapsed_ms(tapped) < UI_MULTITAP_MS;
 		if (is_same_tap && characters[1] != 0) {
 			tap_index = (tap_index + 1) % strlen(characters);
 			text[length - 1] = characters[tap_index];

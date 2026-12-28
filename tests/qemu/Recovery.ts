@@ -27,10 +27,10 @@ export const RECOVERY = join(ROOT, "build/recovery.elf");
 export const FFS_RECOVERY = "/System/boot/recovery.elf";
 export const FFS_BOOT_INI = "/System/boot/boot.ini";
 const repo = inject("emuDir") ?? resolve(ROOT, "../pmb887x-emu");
-const keys = { Start: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2",
+const keys = { Start: "f1", OK: "f1", Back: "f2", Mark: "kp_enter", Up: "up", Down: "down", Discard: "f1", Cancel: "f2",
 	"0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9" };
 const hexKeys = ["0", "1", "2ABC", "3DEF", "4", "5", "6", "7", "8", "9"];
-type Key = keyof typeof keys;
+export type Key = keyof typeof keys;
 type Mode = "Fullflash" | "SD & FFS" | "V-Klay";
 type Drive = "Memory card" | "Phone memory";
 export type Boot = {

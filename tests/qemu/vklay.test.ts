@@ -90,7 +90,10 @@ scenario("bluetooth", () => ({ bluetooth: true }), async phone => {
 	const peer = await BluetoothPeer.connect(phone.bluetoothAir());
 	try {
 		const address = await peer.find(`${phone.model} Recovery`);
-		await peer.pair(address, pin);
+		const pairing = peer.pair(address, pin);
+		await phone.waitText("Pairing request.");
+		await phone.press("OK");
+		await pairing;
 		await peer.connectSerial(await peer.findChannel(SERIAL_PORT_UUID));
 		const link = {
 			send: (data: Buffer | string) => peer.send(data),

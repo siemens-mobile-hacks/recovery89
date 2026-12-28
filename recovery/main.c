@@ -620,7 +620,7 @@ static bool emergency_edit_address(
 	snprintf(prompt, sizeof(prompt), "Address for %lu bytes:", size);
 	const char *prompt_lines[] = { prompt };
 
-	while (ui_edit_hex(file->name, prompt_lines, ARRAY_SIZE(prompt_lines), text, sizeof(text))) {
+	while (ui_edit_text(file->name, prompt_lines, ARRAY_SIZE(prompt_lines), text, sizeof(text), UI_TEXT_HEX, NULL)) {
 		uint32_t offset;
 		if (!emergency_parse_address(text, &offset)) {
 			emergency_show_message(file->name, "Enter a hex address.", NULL);
@@ -1221,6 +1221,23 @@ static struct flash_writer *emergency_create_flash_writer(void) {
 static void emergency_run_chaos(const struct chaos_link *link) {
 	flashing_mount();
 	struct flash_writer *writer = emergency_create_flash_writer();
+static bool emergency_keep_pin_request(void) {
+	bt_hci_poll();
+	return bt_hci_pin_requested;
+}
+
+static void emergency_enter_bt_pin(const char *title) {
+	char pin[BT_HCI_PIN_MAX + 1] = "";
+	char hint[UI_LINE_SIZE];
+	snprintf(hint, sizeof(hint), "Enter the computer's PIN, or OK for %s.", bt_hci_pin);
+	const char *lines[] = { "Pairing request.", hint };
+	bool is_entered =
+		ui_edit_text(title, lines, ARRAY_SIZE(lines), pin, sizeof(pin), UI_TEXT_DIGITS, emergency_keep_pin_request);
+	bt_hci_reply_pin(!is_entered ? NULL : pin[0] ? pin : bt_hci_pin);
+	ui_softkeys_t keys = { .right = "Back" };
+	ui_activity_start(title, &keys, NULL, 0);
+}
+
 	emergency_chaos_link = link;
 	chaos_start(link, emergency_chaos_progress, writer);
 	stopwatch_t scan = stopwatch_get();
@@ -1230,6 +1247,8 @@ static void emergency_run_chaos(const struct chaos_link *link) {
 		if (ui_is_cancel_pressed())
 			break;
 		emergency_chaos_progress();
+		if (bt_hci_pin_requested)
+			emergency_enter_bt_pin(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_BLUETOOTH_CHAOS]);
 		scan = stopwatch_get();
 	}
 	free(writer);
@@ -1309,6 +1328,8 @@ static void emergency_serve_obex(const char *model) {
 		if (ui_is_cancel_pressed())
 			break;
 		emergency_obex_progress();
+		if (bt_hci_pin_requested)
+			emergency_enter_bt_pin(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_OBEX]);
 		scan = stopwatch_get();
 	}
 	obex_link_stop();

@@ -6,17 +6,22 @@ import { BluetoothPeer, FILE_TRANSFER_UUID, readPin, SERIAL_PORT_UUID } from "./
 import { scenario } from "./fixture.ts";
 import { ObexClient } from "./obex.ts";
 import { rfcommBinding } from "./rfcomm-binding.ts";
-import type { Recovery } from "./Recovery.ts";
+import type { Key, Recovery } from "./Recovery.ts";
 
 const KEPT = "kept over OBEX\n";
 
 async function connect(phone: Recovery, service: number) {
 	await phone.select("Share files via Bluetooth");
 	await phone.waitText("Waiting for connection");
-	const pin = await readPin(phone);
-	await phone.waitText("PIN  " + pin);
+	await phone.waitText("PIN  " + await readPin(phone));
 	const peer = await BluetoothPeer.connect(phone.bluetoothAir());
-	await peer.pair(await peer.find(`${phone.model} Recovery`), pin);
+	const pin = "583912";
+	const pairing = peer.pair(await peer.find(`${phone.model} Recovery`), pin);
+	await phone.waitText("Pairing request.");
+	for (const digit of pin)
+		await phone.press(digit as Key, 200);
+	await phone.press("OK");
+	await pairing;
 	await peer.connectSerial(await peer.findChannel(service));
 	return peer;
 }

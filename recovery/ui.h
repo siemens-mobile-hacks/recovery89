@@ -11,6 +11,11 @@
 #define UI_MARK_GOOD		"\x01"
 #define UI_MARK_BAD			"\x02"
 
+enum ui_text_kind {
+	UI_TEXT_DIGITS,
+	UI_TEXT_HEX,
+};
+
 enum ui_choice {
 	UI_CHOICE_LEFT,
 	UI_CHOICE_OK,
@@ -40,7 +45,15 @@ uint32_t ui_menu_countdown(
 bool ui_checklist(const char *title, const char *const *items, bool *checked, uint32_t count);
 bool ui_confirm(const char *title, const char *const *lines, uint32_t count, const char *action);
 enum ui_choice ui_choose(const char *title, const char *const *lines, uint32_t count, const char *left, const char *ok);
-bool ui_edit_hex(const char *title, const char *const *lines, uint32_t count, char *text, uint32_t size);
+bool ui_edit_text(
+	const char *title,
+	const char *const *lines,
+	uint32_t count,
+	char *text,
+	uint32_t size,
+	enum ui_text_kind kind,
+	bool (*poll)(void)
+);
 void ui_activity_update(const char *const *lines, uint32_t count);
 void ui_activity_start(const char *title, const ui_softkeys_t *softkeys, const char *const *lines, uint32_t count);
 void ui_show_text(const char *title, const char *const *lines, uint32_t count);

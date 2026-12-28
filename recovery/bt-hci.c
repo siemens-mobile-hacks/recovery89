@@ -34,6 +34,7 @@ enum bt_hci_opcode {
 	BT_HCI_OP_LINK_KEY_REPLY = 0x040B,
 	BT_HCI_OP_LINK_KEY_NEGATIVE_REPLY = 0x040C,
 	BT_HCI_OP_PIN_CODE_REPLY = 0x040D,
+	BT_HCI_OP_PIN_CODE_NEGATIVE_REPLY = 0x040E,
 	BT_HCI_OP_AUTHENTICATION_REQUESTED = 0x0411,
 	BT_HCI_OP_SET_CONNECTION_ENCRYPTION = 0x0413,
 	BT_HCI_OP_RESET = 0x0C03,
@@ -74,6 +75,7 @@ struct bt_hci_link {
 	uint8_t key[BT_HCI_KEY_SIZE];
 	uint8_t key_peer[BT_HCI_ADDRESS_SIZE];
 	bool has_key;
+	uint8_t pin_peer[BT_HCI_ADDRESS_SIZE];
 };
 
 // A phone, in the major class "phone" and the minor class "cellular": Bluetooth Assigned Numbers, Baseband.
@@ -81,6 +83,7 @@ static const uint8_t BT_HCI_CLASS_OF_DEVICE[] = { 0x04, 0x02, 0x00 };
 
 char bt_hci_pin[BT_HCI_PIN_LENGTH + 1];
 uint8_t bt_hci_address[BT_HCI_ADDRESS_SIZE];
+bool bt_hci_pin_requested;
 
 static struct bt_hci_reader bt_hci_reader;
 static struct bt_hci_link bt_hci_link;
@@ -157,6 +160,7 @@ static bool bt_hci_command_wait(uint16_t opcode, const void *parameters, uint8_t
 
 static void bt_hci_reset_link(void) {
 	bt_hci_link.handle = BT_HCI_NO_HANDLE;
+	bt_hci_pin_requested = false;
 	bt_hci_acl_credits = bt_hci_acl_buffers;
 	bt_hci_queue_head = 0;
 	bt_hci_queue_tail = 0;
@@ -244,6 +248,7 @@ static void bt_hci_handle_request(const uint8_t *data, uint8_t length) {
 static void bt_hci_handle_authentication(const uint8_t *data, uint8_t length) {
 	if (length < 3 || (bt_hci_get16(&data[1]) & BT_HCI_HANDLE_MASK) != bt_hci_link.handle)
 		return;
+	bt_hci_pin_requested = false;
 	uint8_t parameters[3];
 	bt_hci_put16(parameters, bt_hci_link.handle);
 	if (data[0] != 0) {
@@ -255,13 +260,18 @@ static void bt_hci_handle_authentication(const uint8_t *data, uint8_t length) {
 	bt_hci_command(BT_HCI_OP_SET_CONNECTION_ENCRYPTION, parameters, sizeof(parameters));
 }
 
-static void bt_hci_handle_pin_request(const uint8_t *data, uint8_t length) {
-	if (length < BT_HCI_ADDRESS_SIZE)
+void bt_hci_reply_pin(const char *pin) {
+	if (!bt_hci_pin_requested)
 		return;
-	uint8_t parameters[BT_HCI_ADDRESS_SIZE + 1 + 16] = { 0 };
-	memcpy(parameters, data, BT_HCI_ADDRESS_SIZE);
-	parameters[BT_HCI_ADDRESS_SIZE] = BT_HCI_PIN_LENGTH;
-	memcpy(&parameters[BT_HCI_ADDRESS_SIZE + 1], bt_hci_pin, BT_HCI_PIN_LENGTH);
+	bt_hci_pin_requested = false;
+	if (!pin) {
+		bt_hci_command(BT_HCI_OP_PIN_CODE_NEGATIVE_REPLY, bt_hci_link.pin_peer, BT_HCI_ADDRESS_SIZE);
+		return;
+	}
+	uint8_t parameters[BT_HCI_ADDRESS_SIZE + 1 + BT_HCI_PIN_MAX] = { 0 };
+	memcpy(parameters, bt_hci_link.pin_peer, BT_HCI_ADDRESS_SIZE);
+	parameters[BT_HCI_ADDRESS_SIZE] = strnlen(pin, BT_HCI_PIN_MAX);
+	memcpy(&parameters[BT_HCI_ADDRESS_SIZE + 1], pin, parameters[BT_HCI_ADDRESS_SIZE]);
 	bt_hci_command(BT_HCI_OP_PIN_CODE_REPLY, parameters, sizeof(parameters));
 }
 
@@ -313,7 +323,10 @@ static void bt_hci_handle_event(uint8_t code, const uint8_t *data, uint8_t lengt
 			bt_hci_handle_completed(data, length);
 			break;
 		case BT_HCI_EV_PIN_CODE_REQUEST:
-			bt_hci_handle_pin_request(data, length);
+			if (length >= BT_HCI_ADDRESS_SIZE) {
+				memcpy(bt_hci_link.pin_peer, data, BT_HCI_ADDRESS_SIZE);
+				bt_hci_pin_requested = true;
+			}
 			break;
 		case BT_HCI_EV_LINK_KEY_REQUEST:
 			bt_hci_handle_key_request(data, length);

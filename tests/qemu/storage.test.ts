@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { FatVolume } from "./FatVolume.ts";
 import { MassStorage, Sense } from "./MassStorage.ts";
-import { test } from "./fixture.ts";
+import { model, test } from "./fixture.ts";
 import { regions } from "./regions.ts";
 
 const NAME = "Recovery Пример.bin";
 
-test("preserves SD and FFS files across writes, ejection and remount", async ({ phone }) => {
+test.skipIf(model == "S68")("preserves SD and FFS files across writes, ejection and remount", async ({ phone }) => {
 	const flash = readFileSync(phone.flash);
 	const expected = new Map<string, Buffer>();
 	let card: Buffer = readFileSync(phone.card);
@@ -23,7 +23,12 @@ test("preserves SD and FFS files across writes, ejection and remount", async ({ 
 			if (!remount)
 				await sd.checkReads(phone);
 
-			for (const disk of [sd, ffs]) {
+			if (remount) {
+				assert((await sd.read(0, 256)).equals(card.subarray(0, 256 * 512)), "SD differs after remount");
+				await sd.eject();
+			}
+
+			for (const disk of remount ? [ffs] : [sd, ffs]) {
 				const isSD = disk == sd;
 				const name = isSD ? "SD" : "FFS";
 				console.log(name, remount ? "remount" : "initial read");

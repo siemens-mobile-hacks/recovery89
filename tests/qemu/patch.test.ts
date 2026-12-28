@@ -1,19 +1,27 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROOT, STUB, type Recovery } from "./Recovery.ts";
+import { test } from "vitest";
+import { prepareFlash, ROOT, STUB, type Recovery } from "./Recovery.ts";
 import { image, scenario } from "./fixture.ts";
 
 const bootScreen = join(ROOT, "../patches/patches/EL71v45/10773-BS_SM_Black_EL71sw45_fixed2.vkp");
 const start = 0x500000;
 
-scenario("vkp", () => ({}), async phone => {
+test("vkp", () => {
+	const work = mkdtempSync(join(tmpdir(), "recovery-"));
+	const output = join(work, "patched.bin");
 	const expected = readFileSync(image);
 	expected.writeUInt32LE(0xeb0063f7, 0x101c); // bl 0xA001A000
 	expected.set(readFileSync(STUB), 0x1a000);
-	assert(readFileSync(phone.flash).equals(expected), "The VKP must change only the hook and the loader");
-	assert((await phone.memory(0xa000101c, 4)).equals(expected.subarray(0x101c, 0x1020)));
-}, true);
+	try {
+		prepareFlash(image, output);
+		assert(readFileSync(output).equals(expected), "The VKP must change only the hook and the loader");
+	} finally {
+		rmSync(work, { recursive: true });
+	}
+});
 
 scenario("vkp-conflict", () => {
 	const original = readFileSync(bootScreen, "latin1");

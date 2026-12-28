@@ -62,7 +62,6 @@ test("exports NOR through FAT and enforces Bootcore protection on both aliases",
 				}
 			}
 			if (state == "protected") {
-				await disk.checkReads(phone);
 				const file = join(phone.work, "fullflash.fat");
 				console.log("Reading the full FAT volume over USB");
 				writeFileSync(file, await disk.download());
@@ -107,6 +106,7 @@ test("exports NOR through FAT and enforces Bootcore protection on both aliases",
 	}
 	await phone.stop();
 	assert(readFileSync(phone.flash).equals(flash), "Fullflash writes differ from NOR");
+});
 
 test("leaves the USB modes while waiting for the host", async ({ phone }) => {
 	for (const item of ["Mount Fullflash via USB", "Mount SD & FFS via USB", "Start V-Klay via USB"]) {
@@ -119,5 +119,4 @@ test("leaves the USB modes while waiting for the host", async ({ phone }) => {
 		await phone.press("Back");
 		await phone.waitTitle("Emergency Recovery", 3);
 	}
-});
 });

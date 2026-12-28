@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const PARTITION = "/dev/sda1";
@@ -76,16 +76,23 @@ export function createCard(path: string, options: Card) {
 }
 
 export function readBackups(card: string, format: Card["format"]) {
-	const fs = format == "exfat" ? "exfat" : "vfat";
 	const work = dirname(card);
-	const status = execFileSync("guestfish", [
-		"--ro", "--format=raw", "-a", card, "run",
-		":", "mount-vfs", "ro", fs, PARTITION, "/",
-		":", "copy-out", "/backup", work,
-		":", "umount-all",
-		":", "fsck", fs, PARTITION,
-	], { encoding: "utf8" });
-	assert.equal(status.trim(), "0", "Filesystem check failed for " + fs);
+	if (format == "exfat") {
+		const status = execFileSync("guestfish", [
+			"--ro", "--format=raw", "-a", card, "run",
+			":", "mount-vfs", "ro", "exfat", PARTITION, "/",
+			":", "copy-out", "/backup", work,
+			":", "umount-all",
+			":", "fsck", "exfat", PARTITION,
+		], { encoding: "utf8" });
+		assert.equal(status.trim(), "0", "Filesystem check failed for exfat");
+	} else {
+		const partition = join(work, "partition.img");
+		execFileSync("dd", ["if=" + card, "of=" + partition, "bs=1M", "skip=1", "conv=sparse", "status=none"]);
+		execFileSync("fsck.fat", ["-n", partition]);
+		execFileSync("mcopy", ["-s", "-n", "-i", partition, "::/backup", work], { env });
+		rmSync(partition);
+	}
 	const dir = join(work, "backup");
 	return new Map(readdirSync(dir).map(name => [name, readFileSync(join(dir, name))]));
 }

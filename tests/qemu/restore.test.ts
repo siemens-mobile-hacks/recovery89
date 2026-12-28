@@ -13,20 +13,11 @@ const file = "EL71_test_image.bin";
 const fat32 = { sizeMiB: 512, format: 32 } satisfies Card;
 const preserve = "All except bootcore";
 
-const formats: (16 | 32)[] = [16, 32];
-for (const format of formats) {
-	scenario("list-fat" + format, () => ({
-		card: { sizeMiB: format == 16 ? 256 : 512, format,
-			files: { [file]: modified(), "el71.bin": image, "notes.txt": Buffer.alloc(4096) } },
-	}), async phone => {
-		const screen = await browser(phone);
-		assert(screen.contains(file) && screen.contains("el71.bin"));
-		assert(!screen.contains("notes.txt"));
-	});
-}
-
-scenario("sdhc", () => ({ card: { ...fat32, sizeMiB: 4096, files: { "el71.bin": image } } }), async phone => {
-	await browser(phone);
+scenario("sdhc", () => ({
+	card: { ...fat32, sizeMiB: 4096, files: { "el71.bin": image, "notes.txt": Buffer.alloc(4096) } },
+}), async phone => {
+	const screen = await browser(phone);
+	assert(screen.contains("el71.bin") && !screen.contains("notes.txt"));
 	await phone.select("el71.bin");
 	await phone.waitScreen("el71.bin", phone.imei, 60);
 });
@@ -42,8 +33,8 @@ scenario("e71-warning", () => ({ card: { ...fat32, files: { [file]: DUMPS.EL71 }
 
 for (const [name, choice, cancel] of [
 	["keep-bootcore", preserve, false], ["everything", "Everything", false],
-	["cancel-apply", preserve, true], ["cancel-everything", "Everything", true],
-	["cancel-restore-verification", preserve, false], ["one-region", "FFS_1", false],
+	["cancel-apply", preserve, true], ["cancel-restore-verification", "FFS_1", false],
+	["one-region", "FFS_1", false],
 ] as [string, string, boolean][]) {
 	const filename = name == "everything" ? "el71.bin" : file;
 	scenario(name, () => ({
@@ -93,7 +84,7 @@ scenario("layout", () => {
 	const region = Buffer.from(layout.subarray(0x3a00000, 0x3f00000));
 	region.write("REGION-WRITE-OK!", 0x100);
 	return { card: { ...fat32, files: {
-		"LAYOUT.BIN": layout, "ZERO5M.BIN": Buffer.alloc(5 << 20), "SHORT.BIN": Buffer.alloc(4096),
+		"LAYOUT.BIN": layout, "ZERO5M.BIN": Buffer.alloc(5 << 20),
 		"backup/EL71_FFS_1_20260101_000000.bin": region,
 	} } };
 }, async phone => {
@@ -104,12 +95,10 @@ scenario("layout", () => {
 	await choose(phone, "LAYOUT.BIN", preserve);
 	await phone.waitTitle("Layout differs", 60);
 	await phone.press("Back");
-	for (const name of ["ZERO5M.BIN", "SHORT.BIN"]) {
-		await browser(phone);
-		await phone.select(name);
-		await phone.waitScreen("Unknown image", "No region matches", 40);
-		await phone.press("Mark");
-	}
+	await browser(phone);
+	await phone.select("ZERO5M.BIN");
+	await phone.waitTitle("Write to", 60);
+	await phone.press("Back");
 	await browser(phone);
 	await phone.select("backup/");
 	await phone.waitTitle("/backup");

@@ -44,7 +44,7 @@ export type Boot = {
 	bluetooth?: boolean;
 };
 
-function prepareFlash(image: string, output: string, boot: Boot) {
+export function prepareFlash(image: string, output: string, boot: Boot = {}) {
 	const flash = readFileSync(image);
 	assert.equal(flash.toString("latin1", 0x3c, 0x40), "CJKT", "Missing bootcore header");
 	assert.equal(flash.toString("hex", 0x1200, 0x1204), "00034c53", "Expected a BC85 bootcore");

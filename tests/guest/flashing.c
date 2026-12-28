@@ -16,13 +16,13 @@ static flash_block_t first;
 static uint32_t cancel_at;
 
 static bool progress(__attribute__((unused)) uint32_t _address, uint32_t done, uint32_t total) {
-	test_watchdog_serve();
+	test_watchdog_reset();
 	assert(done <= total);
 	return !cancel_at || done < cancel_at;
 }
 
 static bool read_file(void *context, uint32_t offset, void *data, uint32_t size) {
-	test_watchdog_serve();
+	test_watchdog_reset();
 	return storage_read(context, offset, data, size);
 }
 
@@ -127,12 +127,10 @@ static void test_patch_limits(void) {
 	storage_file_t file;
 	assert(storage_create("patches", "large.vkp", &file));
 	assert(storage_write(&file, text, sizeof(text)) && storage_reopen_read(&file));
-	vkp_reader_t reader = { .read = read_file, .context = &file, .length = VKP_MAX_WRITES * length };
+	vkp_reader_t reader = { .read = read_file, .context = &file, .length = sizeof(text) };
 	vkp_patch_t *patch = &patch_storage;
-	assert(vkp_parse(&reader, patch) && patch->count == VKP_MAX_WRITES);
-	reader.length += length;
 	assert(!vkp_parse(&reader, patch) && patch->error == VKP_ERROR_TOO_BIG);
-	test_check("VKP write count limit", patch->error_line == VKP_MAX_WRITES + 1);
+	test_check("VKP write count limit", patch->count == VKP_MAX_WRITES && patch->error_line == VKP_MAX_WRITES + 1);
 	assert(storage_close(&file));
 }
 

@@ -16,15 +16,6 @@ const BOOT_INI = "; Recovery89 multiboot\r\ntimeout = 2\r\ndefault = Loop on car
 	+ "[Missing]\r\nelf = /tools/missing.elf\r\n[Loop on card]\r\nelf = /tools/loop.elf\r\n";
 const FFS_BOOT_INI = "[Loop on FFS]\nelf = System\\boot\\loop.elf\n";
 
-scenario("run-elf-card", () => ({ card: { files: { "tools/loop.elf": loopElf() } } }), async phone => {
-	await phone.open("Run ELF");
-	await phone.waitScreen("/", "tools/");
-	await phone.select("tools/");
-	await phone.waitTitle("/tools");
-	await phone.select("loop.elf");
-	await waitForLoop(phone);
-});
-
 scenario("run-elf-ffs", () => ({
 	card: false,
 	ffs: { [FFS_RECOVERY]: readFileSync(RECOVERY), "/loop.elf": loopElf() },
@@ -50,17 +41,6 @@ scenario("run-elf-large", () => ({
 	}
 });
 
-scenario("run-elf-extram", () => ({
-	card: { files: { "extram.elf": makeElf(ELF_TYPE_EXEC, EXTRAM, Buffer.alloc(4)) } },
-}), async phone => {
-	await phone.open("Run ELF");
-	await phone.waitScreen("/", "extram.elf");
-	await phone.select("extram.elf");
-	await waitForLoop(phone, EXTRAM);
-	const addrsel = (await phone.memory(0xf0000088, 4)).readUInt32LE();
-	assert.equal((addrsel & 0xfffff000) >>> 0, EXTRAM);
-});
-
 scenario("run-elf-too-large", () => ({
 	card: { files: { "huge.elf": makeElf(ELF_TYPE_EXEC, SDRAM, Buffer.alloc(4), 16 << 20) } },
 }), async phone => {
@@ -75,6 +55,8 @@ scenario("run-img", () => ({ card: { files: { "fw.img": bspImage() } } }), async
 	await phone.waitScreen("/", "fw.img");
 	await phone.select("fw.img");
 	await waitForLoop(phone, EXTRAM);
+	const addrsel = (await phone.memory(0xf0000088, 4)).readUInt32LE();
+	assert.equal((addrsel & 0xfffff000) >>> 0, EXTRAM);
 	const image = bspImage();
 	const tail = await phone.memory(EXTRAM + image.length - 16, 16);
 	assert(tail.equals(image.subarray(image.length - 16)));

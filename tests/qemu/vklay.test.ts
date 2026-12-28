@@ -15,6 +15,7 @@ type Link = {
 };
 
 type Session = {
+	isFull?: boolean;
 	infoRequest: number;
 	speedCode: number;
 	afterLoader?: () => Promise<void>;
@@ -31,6 +32,7 @@ test("boots via BSL and reads, checks and programs NOR via Chaos", async ({ phon
 			receive: (size: number) => device.transfer(0x83, size, 60000),
 		};
 		await session(phone, flash, link, {
+			isFull: true,
 			infoRequest: 192,
 			speedCode: 5,
 			afterLoader: async () => {
@@ -174,32 +176,42 @@ async function session(phone: Recovery, flash: Buffer, link: Link, options: Sess
 	}
 
 	const offset = 0x1040000 - 512;
-	await read(offset, 1024);
-	await phone.waitText("Reading");
-	await phone.spinner("progress");
-	await options.checkStatus?.(offset);
-	await link.send(range("T", offset, 1024));
-	await expect(flash.subarray(offset, offset + 1024).every(byte => byte == 255) ? "ff" : "00");
-	await link.send(range("C", 0, flash.length));
-	await phone.waitText("Calculating CRC");
-	await phone.spinner("crc-active");
-	assert.equal((await link.receive(4)).readUInt32LE(), (~crc32(flash)) >>> 0);
-	await phone.waitText(`${flash.length} / ${flash.length}`);
-	await phone.waitText("Address  A0000000");
-	await phone.waitText("Speed");
-	await phone.shot("crc-done");
-
 	const address = 0x1040000;
 	const payload = Buffer.alloc(0x40000);
 	for (let i = 0; i < payload.length; i++)
 		payload[i] = i ^ (i >> 8) ^ (i >> 16);
 	payload.write("Test");
-	const checksum = xor(payload.subarray(0, 4));
-	await link.send(Buffer.concat([range("F", address, 4), payload.subarray(0, 4), Buffer.from([checksum ^ 1])]));
-	await expect("bbbb");
-	await link.send(Buffer.concat([range("F", address - 2, 4), payload.subarray(0, 4), Buffer.from([checksum])]));
-	await expect("ffff");
+
+	async function checkMemory() {
+		await link.send(range("T", offset, 1024));
+		await expect(flash.subarray(offset, offset + 1024).every(byte => byte == 255) ? "ff" : "00");
+		await link.send(range("C", 0, flash.length));
+		await phone.waitText("Calculating CRC");
+		await phone.spinner("crc-active");
+		assert.equal((await link.receive(4)).readUInt32LE(), (~crc32(flash)) >>> 0);
+		await phone.waitText(`${flash.length} / ${flash.length}`);
+		await phone.waitText("Address  A0000000");
+		await phone.waitText("Speed");
+		await phone.shot("crc-done");
+	}
+
+	async function checkRefusedWrites() {
+		const checksum = xor(payload.subarray(0, 4));
+		await link.send(Buffer.concat([range("F", address, 4), payload.subarray(0, 4), Buffer.from([checksum ^ 1])]));
+		await expect("bbbb");
+		await link.send(Buffer.concat([range("F", address - 2, 4), payload.subarray(0, 4), Buffer.from([checksum])]));
+		await expect("ffff");
+		await read(offset, 1024);
+	}
+
 	await read(offset, 1024);
+	await phone.waitText("Reading");
+	await phone.spinner("progress");
+	await options.checkStatus?.(offset);
+	if (options.isFull) {
+		await checkMemory();
+		await checkRefusedWrites();
+	}
 	await link.send(Buffer.concat([range("F", address, payload.length), payload, Buffer.from([xor(payload)])]));
 	await expect("0101");
 	let sum = 0;

@@ -4,10 +4,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { STUB } from "./Recovery.ts";
 import { selectBackup, verifyBackups } from "./backup.ts";
 import { readBackups } from "./card.ts";
-import { image, model, scenario } from "./fixture.ts";
+import { image, scenario } from "./fixture.ts";
 
 scenario("backup-regions", () => ({ card: { sizeMiB: 512, format: 32 } }),
-	phone => verifyBackups(phone, ["FULLFLASH", "EELITE", "FFS_1"], 32), model != "E71");
+	phone => verifyBackups(phone, ["FULLFLASH", "EELITE", "FFS_1"], 32));
 
 scenario("exfat-small-cluster", () => ({ card: { sizeMiB: 256, format: "exfat", cluster: 4096 } }),
 	phone => verifyBackups(phone, ["EELITE", "FFS_1"], "exfat"));

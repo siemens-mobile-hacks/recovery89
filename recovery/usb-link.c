@@ -8,7 +8,6 @@
 
 #define USB_DMA_CHANNEL 2
 #define USB_TRANSFER_MS 2000
-#define USB_ENUMERATION_MS 10000
 #define IN_SLOT (CDC_DATA_IN_EP + 1)
 #define OUT_SLOT (CDC_DATA_OUT_EP + 1)
 
@@ -204,16 +203,11 @@ bool usb_link_start(uint8_t luns, void (*animate)(void)) {
 	if (!(luns ? usb_msc_start(luns - 1) : usb_cdc_start()))
 		return false;
 	VIC_CON(VIC_USB_IRQ) = 1;
-	stopwatch_t start = stopwatch_get();
-	while (!usb_link_configured && stopwatch_elapsed_ms(start) < USB_ENUMERATION_MS) {
-		if (animate)
-			animate();
-	}
 	animate_transfer = animate;
 	session = generation;
 	in_active = false;
 	stalled = false;
-	return usb_link_configured;
+	return true;
 }
 
 void usb_link_stop(void) {

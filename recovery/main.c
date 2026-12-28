@@ -1439,20 +1439,24 @@ static void emergency_usb(enum emergency_menu_item item) {
 	uint8_t supply;
 	bool saved_supply = i2c_smbus_read_byte(D1094XX_I2C_ADDR, D1094XX_SUPPLY_ENABLE_2, &supply);
 	uint32_t serial_pin = GPIO_PIN(GPIO_SERIAL_EN);
-	bool connected = usb_link_start(count, ui_animate_spinner);
-	if (connected && count) {
-		emergency_lines_t lines = { 0 };
-		for (uint32_t i = 0; i < count; i++) {
-			const char *status = disks[i].write ? "Read/write" : "Read only";
-			emergency_add_line(&lines, "%s  %s", disks[i].name, disks[i].sectors ? status : "No media");
-		}
-		if (item == EMERGENCY_MENU_FULLFLASH)
-			emergency_add_line(&lines, "%s", write_bootcore ? UI_MARK_BAD "Bootcore writable" : "Bootcore protected");
-		emergency_add_line(&lines, "Eject before leaving.");
-		ui_activity_update(lines.pointers, lines.count);
-	}
+	bool started = usb_link_start(count, ui_animate_spinner);
+	bool disks_shown = false;
 	stopwatch_t scan = stopwatch_get();
-	while (connected) {
+	while (started) {
+		if (count && !disks_shown && usb_link_configured) {
+			emergency_lines_t lines = { 0 };
+			for (uint32_t i = 0; i < count; i++) {
+				const char *status = disks[i].write ? "Read/write" : "Read only";
+				emergency_add_line(&lines, "%s  %s", disks[i].name, disks[i].sectors ? status : "No media");
+			}
+			if (item == EMERGENCY_MENU_FULLFLASH) {
+				const char *bootcore = write_bootcore ? UI_MARK_BAD "Bootcore writable" : "Bootcore protected";
+				emergency_add_line(&lines, "%s", bootcore);
+			}
+			emergency_add_line(&lines, "Eject before leaving.");
+			ui_activity_update(lines.pointers, lines.count);
+			disks_shown = true;
+		}
 		if (count) {
 			msc_poll();
 		} else if (!chaos_poll()) {
@@ -1493,7 +1497,7 @@ static void emergency_usb(enum emergency_menu_item item) {
 		ffs_disk_stop();
 		sd_power_off();
 	}
-	if (!connected)
+	if (!started)
 		emergency_show_message(title, "USB connection failed.", NULL);
 }
 

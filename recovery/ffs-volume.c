@@ -1,6 +1,5 @@
 #include "ffs-volume.h"
 
-#include <common/flash/flash.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -47,7 +46,7 @@ static int ffs_read(sieffs_flash_t *flash, uint32_t offset, void *data, uint32_t
 		if (block) {
 			memcpy(bytes, ffs_get_staged_data(block) + start, length);
 		} else {
-			flash_read(FLASH_SPACE_MAIN, part->addresses[index] + start, bytes, length);
+			memcpy(bytes, (const void *) (part->addresses[index] + start), length);
 		}
 		bytes += length;
 		size -= length;
@@ -61,11 +60,11 @@ static bool ffs_commit_staged(struct ffs_staged_block *staged_block) {
 	for (uint32_t offset = 0; offset < staged_block->size;) {
 		flash_block_t block;
 		uint32_t address = staged_block->address + offset;
-		if (!flash_get_block(FLASH_SPACE_MAIN, address, &block))
+		if (!flash_get_block(address, &block))
 			return false;
 		if (block.address != address || block.size > staged_block->size - offset)
 			return false;
-		if (program_block(&block, data + offset).status != FLASH_STATUS_DONE)
+		if (program_block(&block, data + offset).status != NOR_STATUS_DONE)
 			return false;
 		offset += block.size;
 	}
@@ -111,7 +110,7 @@ static int ffs_stage_block(sieffs_flash_t *flash, uint32_t index, uint8_t **data
 		if (block->size && !ffs_commit_staged(block))
 			return SIEFFS_ERR_IO;
 		*block = (struct ffs_staged_block) { .address = address, .size = flash->block_size, .dirtied = ++staged_clock };
-		flash_read(FLASH_SPACE_MAIN, address, ffs_get_staged_data(block), block->size);
+		memcpy(ffs_get_staged_data(block), (const void *) address, block->size);
 	}
 	block->used = ++staged_clock;
 	*data = ffs_get_staged_data(block);
@@ -150,18 +149,18 @@ static bool ffs_discover(sieffs_layout_t layout) {
 		const flash_chip_t *chip = flash_get_chip(i);
 		for (uint32_t offset = 0; offset < chip->size;) {
 			flash_block_t block;
-			if (!flash_get_block(FLASH_SPACE_MAIN, chip->address + offset, &block))
+			if (!flash_get_block(chip->address + offset, &block))
 				return false;
 			uint8_t name[8];
 			uint32_t header = layout == SIEFFS_LAYOUT_ELKA ? block.size - 32 : 0;
-			flash_read(FLASH_SPACE_MAIN, block.address + header, name, sizeof(name));
+			memcpy(name, (const void *) (block.address + header), sizeof(name));
 			offset += block.size;
 			for (uint32_t j = 0; j < FFS_VOLUMES; j++) {
 				if (memcmp(name, ffs_volume_names[j], sizeof(name)))
 					continue;
 				struct ffs_partition *part = &ffs_partitions[j];
 				sieffs_flash_t *flash = &part->flash;
-				if (flash->nblocks == FFS_MAX_BLOCKS || block.size > FLASH_MAX_BLOCK_SIZE)
+				if (flash->nblocks == FFS_MAX_BLOCKS)
 					return false;
 				if (!flash->nblocks)
 					flash->block_size = block.size;
@@ -172,7 +171,7 @@ static bool ffs_discover(sieffs_layout_t layout) {
 						return false;
 					uint32_t end = block.address + flash->block_size;
 					flash_block_t last;
-					if (!flash_get_block(FLASH_SPACE_MAIN, end - 1, &last))
+					if (!flash_get_block(end - 1, &last))
 						return false;
 					if (last.chip != chip || last.address + last.size != end)
 						return false;

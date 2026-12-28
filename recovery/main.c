@@ -268,7 +268,7 @@ static void emergency_show_info(void) {
 	emergency_add_line(&lines, "RAM\t%lu MB", sdram_get_size() >> 20);
 	for (uint32_t i = 0; i < flash_get_chip_count(); i++) {
 		const flash_chip_t *chip = flash_get_chip(i);
-		emergency_add_line(&lines, "Flash\tCS%u, %04X:%04X, %lu MB", chip->cs, chip->vid, chip->pid[0],
+		emergency_add_line(&lines, "Flash\tCS%lu, %04X:%04X, %lu MB", chip->cs, chip->die->vid, chip->die->pid[0],
 			chip->size >> 20);
 	}
 	if (!flash)
@@ -486,11 +486,11 @@ static bool emergency_check_image_region(const region_t *region) {
 	const region_t *image_region =
 		emergency_find_region_by_name(emergency_image_regions, emergency_image_region_count, region->name);
 	emergency_add_line(&lines, "The image has another layout.");
-	emergency_add_line(&lines, "Phone\t%s at %08lX, %lu KB", region->name, FLASHING_BASE + region->start,
+	emergency_add_line(&lines, "Phone\t%s at %08lX, %lu KB", region->name, FLASH_BASE + region->start,
 		region->size >> 10);
 	if (image_region) {
 		emergency_add_line(&lines, "Image\t%s at %08lX, %lu KB", image_region->name,
-			FLASHING_BASE + image_region->start, image_region->size >> 10);
+			FLASH_BASE + image_region->start, image_region->size >> 10);
 	} else {
 		emergency_add_line(&lines, "Image\tno %s", region->name);
 	}
@@ -603,7 +603,7 @@ static bool emergency_parse_address(const char *text, uint32_t *offset) {
 	uint32_t address = strtoul(text, &end, 16);
 	if (end == text || *end != 0)
 		return false;
-	*offset = address >= FLASHING_BASE ? address - FLASHING_BASE : address;
+	*offset = address >= FLASH_BASE ? address - FLASH_BASE : address;
 	return true;
 }
 
@@ -615,7 +615,7 @@ static bool emergency_edit_address(
 ) {
 	uint32_t size = storage_get_size(file);
 	char text[sizeof("A0000000")];
-	snprintf(text, sizeof(text), "%08lX", FLASHING_BASE + region->start);
+	snprintf(text, sizeof(text), "%08lX", FLASH_BASE + region->start);
 	char prompt[UI_LINE_SIZE];
 	snprintf(prompt, sizeof(prompt), "Address for %lu bytes:", size);
 	const char *prompt_lines[] = { prompt };
@@ -632,8 +632,8 @@ static bool emergency_edit_address(
 		}
 
 		emergency_lines_t lines = { .count = 0 };
-		emergency_add_line(&lines, "Writes %08lX-%08lX, %lu bytes.", FLASHING_BASE + offset,
-			FLASHING_BASE + offset + size - 1, size);
+		emergency_add_line(&lines, "Writes %08lX-%08lX, %lu bytes.", FLASH_BASE + offset,
+			FLASH_BASE + offset + size - 1, size);
 		bool is_inside_region = offset >= region->start && offset - region->start + size <= region->size;
 		if (!is_inside_region)
 			emergency_add_line(&lines, "This goes beyond %s!", region->name);
@@ -669,7 +669,7 @@ static uint32_t emergency_plan_address(
 			preferred = region;
 		if (region == preferred)
 			selected = count;
-		snprintf(labels[count], UI_LINE_SIZE, "%s\t%08lX", region->name, FLASHING_BASE + region->start);
+		snprintf(labels[count], UI_LINE_SIZE, "%s\t%08lX", region->name, FLASH_BASE + region->start);
 		pointers[count] = labels[count];
 		choices[count++] = region;
 	}
@@ -693,7 +693,7 @@ static uint32_t emergency_plan_region_file(
 		return emergency_plan_address(file, flash, NULL, ranges);
 
 	emergency_lines_t lines = { .count = 0 };
-	emergency_add_line(&lines, "Region file for %s at %08lX, %lu KB.", region->name, FLASHING_BASE + region->start,
+	emergency_add_line(&lines, "Region file for %s at %08lX, %lu KB.", region->name, FLASH_BASE + region->start,
 		region->size >> 10);
 	if (region == &emergency_regions[REGION_INDEX_BOOTCORE])
 		emergency_add_line(&lines, "This overwrites the bootcore!");
@@ -709,22 +709,25 @@ static uint32_t emergency_plan_region_file(
 	return 0;
 }
 
-static const char *emergency_get_flash_status_name(enum flash_status status) {
+static const char *emergency_get_flash_status_name(nor_status_t status) {
 	switch (status) {
-		case FLASH_STATUS_DONE:
-			return "done";
-		case FLASH_STATUS_FAILED:
-			return "failed";
-		case FLASH_STATUS_TIMEOUT:
-			return "timeout";
-		case FLASH_STATUS_MISMATCH:
-			return "verify mismatch";
-		case FLASH_STATUS_PROTECTED:
+		case NOR_STATUS_LOCKED:
 			return "block is locked";
-		case FLASH_STATUS_NOT_BLANK:
+		case NOR_STATUS_VPP_LOW:
+			return "programming voltage is low";
+		case NOR_STATUS_PROGRAM_FAILED:
+			return "program failed";
+		case NOR_STATUS_ERASE_FAILED:
+			return "erase failed";
+		case NOR_STATUS_TIMEOUT:
+			return "timeout";
+		case NOR_STATUS_NOT_BLANK:
 			return "not blank";
+		case NOR_STATUS_MISMATCH:
+			return "verify mismatch";
+		default:
+			return "failed";
 	}
-	return "unknown";
 }
 
 static void emergency_start_flash_verification(void) {
@@ -761,7 +764,7 @@ static bool emergency_refuse_ffs_overwrite(const flashing_range_t *ranges, uint3
 	if (storage_get_drive() != STORAGE_DRIVE_FFS)
 		return false;
 	for (uint32_t i = 0; i < count; i++) {
-		if (ffs_volume_overlaps(FLASHING_BASE + ranges[i].flash_offset, ranges[i].size)) {
+		if (ffs_volume_overlaps(FLASH_BASE + ranges[i].flash_offset, ranges[i].size)) {
 			emergency_show_message("Phone memory", "The image would overwrite the FFS it is stored on.", NULL);
 			return true;
 		}
@@ -864,7 +867,7 @@ static bool emergency_refuse_ffs_backup(const bool *checked) {
 		return false;
 	for (uint32_t i = 0; i < emergency_region_count; i++) {
 		const region_t *region = &emergency_regions[i];
-		if (checked[i] && ffs_volume_overlaps(FLASHING_BASE + region->start, region->size)) {
+		if (checked[i] && ffs_volume_overlaps(FLASH_BASE + region->start, region->size)) {
 			emergency_show_message("Phone memory", "Regions with the FFS cannot be backed up to the FFS.", NULL);
 			return true;
 		}
@@ -1218,9 +1221,6 @@ static struct flash_writer *emergency_create_flash_writer(void) {
 	return writer;
 }
 
-static void emergency_run_chaos(const struct chaos_link *link) {
-	flashing_mount();
-	struct flash_writer *writer = emergency_create_flash_writer();
 static bool emergency_keep_pin_request(void) {
 	bt_hci_poll();
 	return bt_hci_pin_requested;
@@ -1238,17 +1238,20 @@ static void emergency_enter_bt_pin(const char *title) {
 	ui_activity_start(title, &keys, NULL, 0);
 }
 
+static void emergency_run_chaos(const struct chaos_link *link) {
+	flashing_mount();
+	struct flash_writer *writer = emergency_create_flash_writer();
 	emergency_chaos_link = link;
 	chaos_start(link, emergency_chaos_progress, writer);
 	stopwatch_t scan = stopwatch_get();
 	while (chaos_poll()) {
 		if (stopwatch_elapsed_ms(scan) < EMERGENCY_KEY_SCAN_MS)
 			continue;
+		if (bt_hci_pin_requested)
+			emergency_enter_bt_pin(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_BLUETOOTH_CHAOS]);
 		if (ui_is_cancel_pressed())
 			break;
 		emergency_chaos_progress();
-		if (bt_hci_pin_requested)
-			emergency_enter_bt_pin(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_BLUETOOTH_CHAOS]);
 		scan = stopwatch_get();
 	}
 	free(writer);
@@ -1325,11 +1328,11 @@ static void emergency_serve_obex(const char *model) {
 		}
 		if (stopwatch_elapsed_ms(scan) < EMERGENCY_KEY_SCAN_MS)
 			continue;
+		if (bt_hci_pin_requested)
+			emergency_enter_bt_pin(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_OBEX]);
 		if (ui_is_cancel_pressed())
 			break;
 		emergency_obex_progress();
-		if (bt_hci_pin_requested)
-			emergency_enter_bt_pin(EMERGENCY_MENU_ITEMS[EMERGENCY_MENU_OBEX]);
 		scan = stopwatch_get();
 	}
 	obex_link_stop();

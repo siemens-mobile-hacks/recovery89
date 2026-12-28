@@ -5,26 +5,33 @@ MEMORY {
 	sdram (rwx) : ORIGIN = 0xA8000000, LENGTH = 0x00100000
 }
 
+NOCROSSREFS_TO(.text .ramcode)
+
 SECTIONS {
 	.text : {
 		KEEP(*(.stub.entry))
-		*(EXCLUDE_FILE(*flash-windows.c.obj *common/flash/*.c.obj) .text*)
-		*(EXCLUDE_FILE(*flash-windows.c.obj *common/flash/*.c.obj) .rodata*)
+		*(EXCLUDE_FILE(*flash-windows.c.obj *libnor.a:* *libgcc.a:* *libc_nano.a:*mem*) .text*)
+		*(EXCLUDE_FILE(*flash-windows.c.obj *libnor.a:* *libgcc.a:* *libc_nano.a:*mem*) .rodata*)
 		. = ALIGN(4);
 	} >flash
 
-	.data : {
+	.ramcode : {
 		_stub_data_start = .;
 		*flash-windows.c.obj(.text* .rodata*)
-		*common/flash/*.c.obj(.text* .rodata*)
+		*libnor.a:*(.text* .rodata*)
+		*libgcc.a:*(.text* .rodata*)
+		*libc_nano.a:*mem*(.text* .rodata*)
+		. = ALIGN(4);
+	} >sdram AT>flash
+	_stub_data_load = LOADADDR(.ramcode);
+
+	.data : {
 		*(.data*)
 		. = ALIGN(4);
 		_stub_data_end = .;
 	} >sdram AT>flash
-	_stub_data_load = LOADADDR(.data);
 
 	.bss (NOLOAD) : {
-		_stub_bss_start = .;
 		*(.bss*)
 		*(COMMON)
 		. = ALIGN(4);

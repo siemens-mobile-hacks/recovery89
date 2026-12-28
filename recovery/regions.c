@@ -46,7 +46,7 @@ static uint32_t regions_scan_named(const flashing_flash_t *flash, const fullflas
 
 	for (uint32_t offset = REGION_BOOTCORE_SIZE; offset < flash->size;) {
 		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + offset, &block))
+		if (!flash_get_block(flash->address + offset, &block))
 			break;
 
 		char name[REGION_NAME_MAX];
@@ -155,7 +155,7 @@ static bool region_has_block_names(
 
 	for (uint32_t offset = 0; offset < region->size;) {
 		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + region->start + offset, &block))
+		if (!flash_get_block(flash->address + region->start + offset, &block))
 			return false;
 
 		char name[REGION_NAME_MAX];

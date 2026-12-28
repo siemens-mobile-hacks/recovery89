@@ -3,13 +3,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <common/flash/flash.h>
 #include <common/md5/md5.h>
 
+#include "flash.h"
 #include "fullflash.h"
 #include "storage.h"
-
-#define FLASHING_BASE	0xA0000000
 
 enum flashing_outcome {
 	FLASHING_DONE,

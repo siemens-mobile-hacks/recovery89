@@ -5,17 +5,11 @@
 #include "test.h"
 #include "flash-disk.h"
 #include "fat-boot.h"
-#include "flash-ebu.h"
-
-static uint32_t now_ms(void) {
-	return stopwatch_elapsed_ms(0);
-}
+#include "flashing.h"
 
 void run_tests(void) {
 	assert(test_is_qemu());
-	flash_init((flash_host_t) { .get_time_ms = now_ms, .idle = wdt_serve });
-	flash_ebu_mount_chips();
-	assert(flash_get_chip_count() == 2);
+	assert(flashing_mount() && flash_get_chip_count() == 2);
 	const flash_chip_t *first = flash_get_chip(0);
 	const flash_chip_t *second = flash_get_chip(1);
 	struct msc_disk disk = flash_disk_init(NULL);

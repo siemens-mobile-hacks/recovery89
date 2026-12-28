@@ -1,5 +1,4 @@
 #include <pmb887x.h>
-#include <string.h>
 
 #include "boot.h"
 #include "flash-windows.h"
@@ -20,12 +19,6 @@ struct stub_sdram_config {
 };
 
 _Static_assert(offsetof(struct stub_sdram_config, sdrmcon) == 4, "entry.S restores addrsel and then sdrmcon");
-
-extern uint8_t _stub_data_load[];
-extern uint8_t _stub_data_start[];
-extern uint8_t _stub_data_end[];
-extern uint8_t _stub_bss_start[];
-extern uint8_t _stub_bss_end[];
 
 void __attribute__((noreturn)) stub_enter_sdram(uint32_t bootcore_sp, const struct stub_sdram_config *bootcore_sdram);
 void __attribute__((noreturn)) stub_return_to_bootcore(
@@ -73,8 +66,6 @@ void __attribute__((noreturn)) stub_run_loader(
 	uint32_t bootcore_sp,
 	const struct stub_sdram_config *bootcore_sdram
 ) {
-	memcpy(_stub_data_start, _stub_data_load, _stub_data_end - _stub_data_start);
-	memset(_stub_bss_start, 0, _stub_bss_end - _stub_bss_start);
 	boot_clean_caches_for_execution();
 	wdt_init();
 

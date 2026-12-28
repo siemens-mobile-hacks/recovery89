@@ -6,10 +6,10 @@
 
 #include "bt-hci.h"
 #include "bt-rfcomm.h"
+#include "flashing.h"
 #include "serial-link.h"
 #include "usb-link.h"
 
-#define CHAOS_FLASH_BASE 0xA0000000
 #define CHAOS_BOOTCORE_MAGIC 0x534C
 #define CHAOS_FRAME_MS 2000
 #define CHAOS_BOOT_BAUD_RATE 115200
@@ -70,44 +70,53 @@ static uint8_t bsl_checksum;
 static stopwatch_t bsl_received;
 struct chaos_status chaos_progress;
 
+static void chaos_add_regions(const flash_chip_t *chip) {
+	struct chaos_region *region = NULL;
+	flash_block_t target;
+	for (uint32_t offset = 0; offset < chip->size; offset += target.size) {
+		if (!flash_get_block(chip->address + offset, &target))
+			return;
+		uint16_t block_units = target.size / 256;
+		if (region && region->block_units == block_units) {
+			region->blocks_minus_one++;
+			continue;
+		}
+		if (info.regions == ARRAY_SIZE(info.region))
+			return;
+		region = &info.region[info.regions++];
+		*region = (struct chaos_region) { .block_units = block_units };
+	}
+}
+
 static void chaos_identify(void) {
-	info = (struct chaos_info) { .address = CHAOS_FLASH_BASE };
+	info = (struct chaos_info) { .address = FLASH_BASE };
 	if (!flash_get_chip_count())
 		return;
-	const flash_chip_t *first = flash_get_chip(0);
-	uint32_t header = CHAOS_FLASH_BASE + 0x200;
+	nor_die_t *first = flash_get_chip(0)->die;
+	uint32_t header = FLASH_BASE + 0x200;
 	if (MMIO16(header + 2) != CHAOS_BOOTCORE_MAGIC)
-		header = CHAOS_FLASH_BASE + 0x1200;
+		header = FLASH_BASE + 0x1200;
 	if (MMIO16(header + 2) == CHAOS_BOOTCORE_MAGIC) {
 		info.boot_version = MMIO16(header);
 		uint32_t offset = info.boot_version & 2 ? 4 : 0;
-		bool early = header == CHAOS_FLASH_BASE + 0x200;
+		bool early = header == FLASH_BASE + 0x200;
 		uint32_t names = early ? 0x210 : 0x3E000;
-		flash_read(FLASH_SPACE_MAIN, CHAOS_FLASH_BASE + names, (uint8_t *) &info, 32);
-		flash_read(FLASH_SPACE_MAIN, CHAOS_FLASH_BASE + (early ? 0x65C + offset : 0x3E410), info.imei, 16);
-		flash_read(FLASH_SPACE_MAIN, CHAOS_FLASH_BASE + (early ? 0x238 + offset : 0x3E400), info.hash, 16);
+		memcpy(&info, (const void *) (FLASH_BASE + names), 32);
+		memcpy(info.imei, (const void *) (FLASH_BASE + (early ? 0x65C + offset : 0x3E410)), 16);
+		memcpy(info.hash, (const void *) (FLASH_BASE + (early ? 0x238 + offset : 0x3E400)), 16);
 	}
 	info.vendor = first->vid;
 	info.device = first->pid[0];
 	info.chips = flash_get_chip_count();
-	if (first->write_buffer_size)
-		info.buffer_shift = __builtin_ctz(first->write_buffer_size);
+	info.buffer_shift = __builtin_ctz(first->buffer_size);
 	info.command_set_high = first->command_set >> 8;
-	for (uint32_t i = 0; i < info.chips; i++) {
-		const flash_chip_t *chip = flash_get_chip(i);
-		for (uint32_t j = 0; j < chip->region_count && info.regions < ARRAY_SIZE(info.region); j++) {
-			info.region[info.regions++] = (struct chaos_region) {
-				.blocks_minus_one = chip->regions[j].block_count - 1,
-				.block_units = chip->regions[j].block_size / 256,
-			};
-		}
-	}
+	for (uint32_t i = 0; i < info.chips; i++)
+		chaos_add_regions(flash_get_chip(i));
 	uint32_t otp[64];
-	uint32_t length = first->command_set == FLASH_COMMAND_SET_AMD ? sizeof(otp) : 16;
-	uint32_t otp_address = first->address + (first->command_set == FLASH_COMMAND_SET_AMD ? 0 : 2);
-	if (!flash_is_range_valid(FLASH_SPACE_OTP, otp_address, length))
+	bool is_amd = first->command_set == NOR_COMMAND_SET_AMD;
+	uint32_t length = is_amd ? sizeof(otp) : 16;
+	if (nor_sync_otp_read(first, is_amd ? 0 : 2, otp, length) != NOR_STATUS_DONE)
 		return;
-	flash_read(FLASH_SPACE_OTP, otp_address, (uint8_t *) otp, length);
 	info.phone_id = 0x03F7E532;
 	for (uint32_t i = 0; i < length / 4 && otp[i] != 0xFFFFFFFF; i++)
 		info.phone_id ^= otp[i];
@@ -141,13 +150,13 @@ static bool chaos_program(const flash_block_t *target, uint32_t address, uint32_
 	static const uint8_t BEGIN[] = { 1, 1 };
 	if (!link->send(BEGIN, sizeof(BEGIN)))
 		return false;
-	if (writer->program(target, writer->data).status != FLASH_STATUS_DONE)
+	if (writer->program(target, writer->data).status != NOR_STATUS_DONE)
 		return link->send("\xEE\xEE", 2);
 
 	uint16_t sum = 0;
 	while (length) {
 		uint32_t size = MIN(length, sizeof(block));
-		flash_read(FLASH_SPACE_MAIN, address, block, size);
+		memcpy(block, (const void *) address, size);
 		for (uint32_t i = 0; i < size; i += 2)
 			sum += block[i] | (block[i + 1] << 8);
 		address += size;
@@ -168,20 +177,22 @@ static bool chaos_range(enum chaos_command command) {
 	bool writing = command == CHAOS_FLASH;
 	if (writing && length > FLASH_MAX_BLOCK_SIZE)
 		return false;
-	bool valid = length && flash_is_range_valid(FLASH_SPACE_MAIN, address, length);
+	const flashing_flash_t *flash = flashing_mount();
+	uint32_t flash_offset = address - FLASH_BASE;
+	bool valid = flash && length && flash_offset < flash->size && length <= flash->size - flash_offset;
 	if (!valid && !writing)
 		return false;
 
 	flash_block_t target;
 	uint32_t start_offset = 0;
 	if (writing && valid) {
-		valid = !(length & 1) && flash_get_block(FLASH_SPACE_MAIN, address, &target);
+		valid = !(length & 1) && flash_get_block(address, &target);
 		if (valid) {
 			start_offset = address - target.address;
-			valid = target.size <= FLASH_MAX_BLOCK_SIZE && length <= target.size - start_offset;
+			valid = length <= target.size - start_offset;
 		}
 		if (valid && writer)
-			flash_read(FLASH_SPACE_MAIN, target.address, writer->data, target.size);
+			memcpy(writer->data, (const void *) target.address, target.size);
 	}
 
 	uint32_t crc = 0xFFFFFFFF;
@@ -195,7 +206,7 @@ static bool chaos_range(enum chaos_command command) {
 			if (valid && writer)
 				memcpy(writer->data + start_offset + offset, block, size);
 		} else {
-			flash_read(FLASH_SPACE_MAIN, address + offset, block, size);
+			memcpy(block, (const void *) (address + offset), size);
 		}
 
 		if (command == CHAOS_CRC) {

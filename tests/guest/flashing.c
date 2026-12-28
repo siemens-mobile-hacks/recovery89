@@ -83,14 +83,14 @@ static void test_restore_inside_blocks(void) {
 	assert(storage_close(&file));
 
 	flash_block_t second;
-	assert(flash_get_block(FLASH_SPACE_MAIN, first.address + first.size, &second));
-	assert(flash_block_write(&first, before).status == FLASH_STATUS_DONE);
-	assert(flash_block_write(&second, before + first.size).status == FLASH_STATUS_DONE);
+	assert(flash_get_block(first.address + first.size, &second));
+	assert(flash_block_write(&first, before).status == NOR_STATUS_DONE);
+	assert(flash_block_write(&second, before + first.size).status == NOR_STATUS_DONE);
 }
 
 static void change_flash_before_verify(void) {
 	image[0] = 0x23;
-	assert(flash_block_write(&first, image).status == FLASH_STATUS_DONE);
+	assert(flash_block_write(&first, image).status == NOR_STATUS_DONE);
 }
 
 static void test_patch(void) {
@@ -112,7 +112,7 @@ static void test_patch(void) {
 	test_check("VKP apply cancellation", flash[0] == 0x22 && flash[first.size] == 0x11);
 
 	cancel_at = 0;
-	assert(flash_block_write(&first, image).status == FLASH_STATUS_DONE);
+	assert(flash_block_write(&first, image).status == NOR_STATUS_DONE);
 	result = patching_execute(patch, PATCHING_APPLY, progress, change_flash_before_verify);
 	test_check("VKP readback detects corruption", result.outcome == FLASHING_MD5_MISMATCH);
 	patching_release();
@@ -142,9 +142,9 @@ void run_tests(void) {
 	char label[STORAGE_NAME_MAX];
 	assert(f_getlabel("", label, NULL) == FR_OK && !strcmp(label, "RECOVERY"));
 	const flashing_flash_t *flash = flashing_mount();
-	assert(flash && flash_get_block(FLASH_SPACE_MAIN, flash->address + IMAGE_OFFSET, &first));
+	assert(flash && flash_get_block(flash->address + IMAGE_OFFSET, &first));
 	flash_block_t second;
-	assert(flash_get_block(FLASH_SPACE_MAIN, first.address + first.size, &second));
+	assert(flash_get_block(first.address + first.size, &second));
 	assert(first.size == second.size && first.size <= FLASH_MAX_BLOCK_SIZE);
 	test_restore();
 	test_restore_inside_blocks();

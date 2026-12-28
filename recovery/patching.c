@@ -188,7 +188,7 @@ static bool patching_is_current(
 
 static void patching_add_conflict(patching_check_t *check, const vkp_write_t *write) {
 	if (check->conflicts == 0) {
-		check->conflict_address = FLASHING_BASE + write->address;
+		check->conflict_address = FLASH_BASE + write->address;
 		check->conflict_line = write->line;
 	}
 	check->conflicts++;
@@ -256,7 +256,7 @@ static bool patching_measure_blocks(const flashing_flash_t *flash, uint32_t *tot
 		uint32_t address = MAX(write->address, block_end);
 		while (address < write->address + write->size) {
 			flash_block_t block;
-			if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + address, &block))
+			if (!flash_get_block(flash->address + address, &block))
 				return false;
 			*total += block.size;
 			block_end = block.address - flash->address + block.size;
@@ -281,10 +281,10 @@ static flashing_result_t patching_process_blocks(
 	for (uint32_t offset = 0; offset < flash->size;) {
 		uint32_t start = offset;
 		flash_block_t block;
-		if (!flash_get_block(FLASH_SPACE_MAIN, flash->address + start, &block)) {
+		if (!flash_get_block(flash->address + start, &block)) {
 			return (flashing_result_t) {
 				.outcome = verify ? FLASHING_VERIFY_FAILED : FLASHING_FAILED,
-				.flash = { .status = FLASH_STATUS_FAILED, .address = flash->address + start },
+				.flash = { .status = NOR_STATUS_INVALID, .address = flash->address + start },
 			};
 		}
 		offset += block.size;
@@ -304,7 +304,7 @@ static flashing_result_t patching_process_blocks(
 
 		if (!verify) {
 			flash_result_t result = flash_block_write(&block, patching_scratch.block);
-			if (result.status != FLASH_STATUS_DONE)
+			if (result.status != NOR_STATUS_DONE)
 				return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = result };
 		}
 		done += block.size;
@@ -343,11 +343,11 @@ flashing_result_t patching_execute(
 	patching_check(patch, direction, &check);
 	const flashing_flash_t *flash = flashing_mount();
 	if (!flash || check.conflicts != 0)
-		return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = { .status = FLASH_STATUS_FAILED } };
+		return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = { .status = NOR_STATUS_INVALID } };
 
 	uint32_t total;
 	if (!patching_measure_blocks(flash, &total))
-		return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = { .status = FLASH_STATUS_FAILED } };
+		return (flashing_result_t) { .outcome = FLASHING_FAILED, .flash = { .status = NOR_STATUS_INVALID } };
 	if (total == 0)
 		return (flashing_result_t) { .outcome = FLASHING_DONE };
 

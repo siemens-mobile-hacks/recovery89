@@ -1,7 +1,6 @@
 #pragma once
 
-#include <common/flash/flash.h>
-
+#include "flash.h"
 #include "msc.h"
 #include "regions.h"
 

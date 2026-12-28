@@ -10,13 +10,14 @@ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 
 include(../../bsp/unit/test.cmake)
 
+add_subdirectory(../../third_party/libnor libnor)
+target_compile_options(nor PRIVATE -Os)
+
 set(emergency "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(fatfs "${PMB887X_LIB_PATH}/../third_party/fatfs/source")
 set(sieffs "${PMB887X_LIB_PATH}/../third_party/sieffs")
-set(flash "${PMB887X_LIB_PATH}/common/flash")
 set(recovery_flash
-	${emergency}/recovery/flashing.c
-	${flash}/flash.c ${flash}/flash-intel.c ${flash}/flash-amd.c
+	${emergency}/recovery/flash.c ${emergency}/recovery/flashing.c
 	${PMB887X_LIB_PATH}/common/md5/md5.c
 )
 set(recovery_storage
@@ -52,10 +53,6 @@ add_recovery_test(bsp-image ${emergency}/src/bsp-image.c)
 target_include_directories(recovery-multiboot PRIVATE ${fatfs} ${sieffs}/include)
 target_compile_options(recovery-multiboot PRIVATE -include ${emergency}/recovery/ffconf.h)
 
-foreach(target recovery-ffs-disk recovery-flash-disk)
-	target_sources(${target} PRIVATE ${emergency}/bsp/loaders/flasher89/src/flash-ebu.c)
-	target_include_directories(${target} PRIVATE ${emergency}/bsp/loaders/flasher89/src)
-endforeach()
 foreach(target recovery-elf recovery-flashing recovery-ffs-disk recovery-flash-disk)
 	target_include_directories(${target} PRIVATE ${fatfs} ${sieffs}/include)
 	target_compile_options(${target} PRIVATE -include ${emergency}/recovery/ffconf.h)

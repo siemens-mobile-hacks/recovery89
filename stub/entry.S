@@ -19,6 +19,18 @@ emergency_hook:
 .type stub_enter_sdram, %function
 stub_enter_sdram:
 	ldr	sp, =_stub_stack_top
+	ldr	r2, =_stub_data_load
+	ldr	r3, =_stub_data_start
+	ldr	r12, =_stub_data_end
+1:	cmp	r3, r12
+	ldrlo	r4, [r2], #4
+	strlo	r4, [r3], #4
+	blo	1b
+	ldr	r12, =_stub_bss_end
+	mov	r4, #0
+2:	cmp	r3, r12
+	strlo	r4, [r3], #4
+	blo	2b
 	ldr	r12, =stub_run_loader
 	bx	r12
 

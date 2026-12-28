@@ -7,6 +7,9 @@ project(recovery89 VERSION 1.4.1 LANGUAGES C ASM)
 set(EMERGENCY_BOARD siemens-el71)
 set(SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+add_subdirectory(third_party/libnor)
+target_compile_options(nor PRIVATE -Os)
+
 set(SIEFFS "${PMB887X_LIB_PATH}/../third_party/sieffs")
 add_executable(recovery
 	recovery/chaos.c
@@ -32,6 +35,7 @@ add_executable(recovery
 	recovery/cache.c
 	recovery/dif.c
 	recovery/diskio.c
+	recovery/flash.c
 	recovery/flashing.c
 	recovery/font.c
 	recovery/fullflash.c
@@ -68,9 +72,6 @@ add_executable(recovery
 	src/watchdog.c
 	${PMB887X_LIB_PATH}/../third_party/fatfs/source/ff.c
 	${PMB887X_LIB_PATH}/../third_party/fatfs/source/ffunicode.c
-	${PMB887X_LIB_PATH}/common/flash/flash-amd.c
-	${PMB887X_LIB_PATH}/common/flash/flash-intel.c
-	${PMB887X_LIB_PATH}/common/flash/flash.c
 	${PMB887X_LIB_PATH}/common/md5/md5.c
 	${PMB887X_LIB_PATH}/dmac.c
 )
@@ -87,7 +88,7 @@ set_source_files_properties(
 )
 target_link_options(recovery PRIVATE -pie -Wl,-z,notext -Wl,--no-dynamic-linker)
 target_bsp_setup(recovery BOARD ${EMERGENCY_BOARD} LDSCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/recovery/recovery.ld")
-target_link_libraries(recovery PRIVATE pmb887x)
+target_link_libraries(recovery PRIVATE pmb887x libnor::nor)
 set_property(TARGET recovery APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/recovery/recovery.ld")
 add_dependencies(recovery launcher)
 set_source_files_properties(recovery/launcher-image.S PROPERTIES
@@ -133,9 +134,6 @@ add_executable(emergency-stub
 	src/sdram.c
 	stub/entry.S
 	stub/flash-windows.c
-	${PMB887X_LIB_PATH}/common/flash/flash-amd.c
-	${PMB887X_LIB_PATH}/common/flash/flash-intel.c
-	${PMB887X_LIB_PATH}/common/flash/flash.c
 	stub/loader.c
 	stub/stub.c
 	$<TARGET_OBJECTS:small-sieffs>
@@ -143,7 +141,7 @@ add_executable(emergency-stub
 target_include_directories(emergency-stub PRIVATE "${SHARED_DIR}" "${SIEFFS}/include")
 target_compile_options(emergency-stub PRIVATE -Os -Wall -Wextra -Werror)
 target_bsp_setup(emergency-stub BOARD ${EMERGENCY_BOARD} LDSCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/stub/stub.ld")
-target_link_libraries(emergency-stub PRIVATE pmb887x)
+target_link_libraries(emergency-stub PRIVATE pmb887x libnor::nor)
 set_property(TARGET emergency-stub APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/stub/stub.ld")
 
 add_executable(launcher

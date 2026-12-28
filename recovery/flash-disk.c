@@ -109,19 +109,19 @@ static bool flash_disk_transfer(uint32_t offset, uint32_t size, uint8_t *out, co
 			if (part > size)
 				part = size;
 			if (out) {
-				flash_read(FLASH_SPACE_MAIN, address, out, part);
+				memcpy(out, (const void *) address, part);
 				out += part;
 			} else {
 				flash_block_t block;
-				if (!flash_get_block(FLASH_SPACE_MAIN, address, &block) || block.size > sizeof(writer->data))
+				if (!flash_get_block(address, &block))
 					return false;
 				uint32_t start = address - block.address;
 				if (part > block.size - start)
 					part = block.size - start;
-				flash_read(FLASH_SPACE_MAIN, block.address, writer->data, block.size);
+				memcpy(writer->data, (const void *) block.address, block.size);
 				if (memcmp(writer->data + start, in, part)) {
 					memcpy(writer->data + start, in, part);
-					if (writer->program(&block, writer->data).status != FLASH_STATUS_DONE)
+					if (writer->program(&block, writer->data).status != NOR_STATUS_DONE)
 						return false;
 				}
 				in += part;
